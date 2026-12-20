@@ -1,0 +1,25 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+*.egg-info/
+.pytest_cache/
+
+# Eigene Daten gehören nie ins Repository
+*.db
+*.db-journal
+*.sqlite
+settings.json
+data/
+*.ics
+!tests/fixtures/*.ics
+.env
+*.secret
+
+# Systemdateien
+.DS_Store
+Thumbs.db
+desktop.ini
+.idea/
+.vscode/

@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="app-token" content="__APP_TOKEN__">
+<title>Studiums-Manager</title>
+<link rel="stylesheet" href="app.css">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+</head>
+<body>
+<div class="shell">
+  <nav class="side" aria-label="Hauptmenü">
+    <div class="brand">Studiums&shy;manager</div>
+    <button class="nav" data-go="calendar">Kalender</button>
+    <button class="nav" data-go="sources">Kalender-Quellen</button>
+    <button class="nav" data-go="settings">Einstellungen</button>
+    <div class="side-soon">
+      <div class="side-label">Bald</div>
+      <span class="nav nav-soon" aria-disabled="true">Module &amp; Abgaben</span>
+      <span class="nav nav-soon" aria-disabled="true">Lernsets</span>
+    </div>
+    <div class="side-foot" id="side-foot"></div>
+  </nav>
+  <main id="main" tabindex="-1"><p class="muted pad">Lade …</p></main>
+</div>
+<div id="modal" class="modal" hidden></div>
+<div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+<input type="file" id="file-input" accept=".ics,text/calendar" hidden>
+<script src="app.js"></script>
+</body>
+</html>
