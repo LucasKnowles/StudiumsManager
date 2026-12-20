@@ -2,11 +2,7 @@
 
 Ein Lernset ist eine Textdatei im **JSON-Format** (UTF-8) mit der Endung **.LRNSET** (Groß- oder Kleinschreibung egal). Lege sie in den Lernset-Ordner oder importiere sie im Programm per Knopf bzw. Drag-and-drop. Eine Vorlage mit allen Fragetypen ist `Vorlage.LRNSET`.
 
-Prüfen, ob eine Datei gültig ist:
-
-```
-python3 -m lernset --validate MeinThema.LRNSET
-```
+Beim Import prüft der Studiums-Manager die Datei und zeigt Fehler mit der betroffenen Frage an. Hinweise (z. B. Code-Fragen ohne Tests) stehen danach an der Lernset-Karte.
 
 ## Aufbau
 

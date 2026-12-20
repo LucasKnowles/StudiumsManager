@@ -172,7 +172,7 @@ def validate(data: Any, source: str = "") -> tuple[dict, list[str]]:
                 tests = []
             out["tests"] = tests
             out["timeout"] = float(q.get("timeout", 5))
-            if not tests and not out["test_code"]:
+            if not tests and not out["test_code"] and lang in RUNNABLE_LANGUAGES:
                 warnings.append(f"{where}: keine Tests – Antwort wird nur per Selbstbewertung geprüft.")
         questions.append(out)
 
