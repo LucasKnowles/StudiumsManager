@@ -8,6 +8,7 @@ import secrets
 import subprocess
 import sys
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
@@ -55,6 +56,7 @@ def make_handler(app: App, token: str):
             return data if isinstance(data, dict) else {}
 
         def _authorized(self) -> bool:
+            self.server.last_request = time.time()
             # Schützt die API vor fremden Webseiten, die 127.0.0.1 ansprechen.
             return self.headers.get("X-App-Token") == token
 
@@ -270,5 +272,6 @@ def start_server(app: App, port: int = 0) -> tuple[ThreadingHTTPServer, str]:
     token = secrets.token_urlsafe(24)
     httpd = ThreadingHTTPServer(("127.0.0.1", port), make_handler(app, token))
     httpd.daemon_threads = True
+    httpd.last_request = time.time()
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
     return httpd, f"http://127.0.0.1:{httpd.server_address[1]}/"

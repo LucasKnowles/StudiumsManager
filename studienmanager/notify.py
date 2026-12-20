@@ -119,7 +119,8 @@ def install_background() -> tuple[bool, str]:
             if r.returncode != 0:
                 return False, f"launchctl meldet: {(r.stderr or r.stdout).strip()}"
         elif os.name == "nt":
-            cmd = f'cmd /c cd /d "{app_dir()}" && "{_python()}" -m studienmanager --check'
+            # direkt pythonw.exe + starter.pyw: kein Konsolenfenster alle 5 Minuten
+            cmd = f'"{_python()}" "{os.path.join(app_dir(), "starter.pyw")}" --check'
             r = subprocess.run(["schtasks", "/Create", "/F", "/TN", WIN_TASK, "/SC", "MINUTE", "/MO",
                                 str(INTERVAL_MINUTES), "/TR", cmd], capture_output=True, text=True,
                                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))

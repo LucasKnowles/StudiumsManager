@@ -34,6 +34,28 @@ def _lernset_uebernehmen() -> None:
         print("Aus dem Lernset-Programm übernommen:", ", ".join(done))
 
 
+def _icon(name: str) -> str:
+    import os
+    return os.path.join(os.path.dirname(os.path.abspath(__file__)), "assets", name)
+
+
+def _macos_name_and_icon() -> None:
+    """Im Dock und in der Menüleiste „Studiums-Manager“ mit eigenem Icon statt „Python“ zeigen."""
+    if sys.platform != "darwin":
+        return
+    try:
+        from AppKit import NSApplication, NSImage  # kommt mit pywebview (pyobjc)
+        from Foundation import NSBundle
+        info = NSBundle.mainBundle().infoDictionary()
+        info["CFBundleName"] = "Studiums-Manager"
+        info["CFBundleDisplayName"] = "Studiums-Manager"
+        image = NSImage.alloc().initWithContentsOfFile_(_icon("icon.icns"))
+        if image:
+            NSApplication.sharedApplication().setApplicationIconImage_(image)
+    except Exception:  # noqa: BLE001 – nur Kosmetik
+        pass
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="studienmanager", description="Studiums-Manager")
     parser.add_argument("--browser", action="store_true", help="im Standardbrowser statt im eigenen Fenster öffnen")
@@ -72,17 +94,30 @@ def main(argv: list[str] | None = None) -> int:
         except ImportError:
             print("pywebview ist nicht installiert – der Studiums-Manager öffnet sich im Browser.")
         else:
-            webview.create_window("Studiums-Manager", url, width=1320, height=880, min_size=(960, 640),
-                                  background_color="#F4F3EE", text_select=True)
-            webview.start()
-            httpd.shutdown()
-            return 0
+            try:
+                webview.create_window("Studiums-Manager", url, width=1320, height=880, min_size=(960, 640),
+                                      background_color="#F4F3EE", text_select=True)
+                _macos_name_and_icon()
+                import inspect
+                extra = {"icon": _icon("icon.png")} if "icon" in inspect.signature(webview.start).parameters else {}
+                webview.start(**extra)
+            except Exception as exc:  # noqa: BLE001 – z. B. Linux ohne GTK/WebKit: dann im Browser
+                print("Eigenes Fenster nicht möglich:", exc)
+            else:
+                httpd.shutdown()
+                return 0
 
     print(f"Studiums-Manager läuft unter {url}  (Beenden mit Strg+C)")
     webbrowser.open(url)
+    # Ohne Terminal (über den Starter geöffnet) beendet sich das Programm, wenn 15 Minuten
+    # lang kein Browser-Tab mehr nachgefragt hat – sonst liefe es unsichtbar weiter.
+    headless = not (sys.stdin and sys.stdin.isatty())
     try:
         while True:
-            time.sleep(3600)
+            time.sleep(60)
+            if headless and time.time() - httpd.last_request > 15 * 60:
+                httpd.shutdown()
+                return 0
     except KeyboardInterrupt:
         httpd.shutdown()
     return 0

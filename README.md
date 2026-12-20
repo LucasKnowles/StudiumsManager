@@ -9,17 +9,22 @@ Ein Programm, das alles rund ums Studium an einem Ort sammelt. Version 0.4 enth�
 
 Läuft auf macOS, Windows und Linux (Python 3.9 oder neuer).
 
-## Starten
+## Installieren
 
-| System | So geht's |
-| --- | --- |
-| macOS | Doppelklick auf **Starten.command** (beim ersten Mal: Rechtsklick → Öffnen) |
-| Windows | Doppelklick auf **Starten.bat** |
-| Linux | `./starten.sh` |
+Voraussetzung ist Python 3.9 oder neuer ([python.org](https://www.python.org/downloads/); unter Windows bei der Installation „Add python.exe to PATH“ anhaken).
 
-Beim ersten Start wird im Programmordner eine eigene Python-Umgebung (`.venv`) angelegt und die Pakete aus `requirements.txt` werden installiert. Das dauert einmalig etwa eine Minute.
+| System | Einmal ausführen | Danach starten über |
+| --- | --- | --- |
+| macOS | Doppelklick auf **Installieren.command** (beim ersten Mal: Rechtsklick → Öffnen) | Launchpad, Spotlight oder `~/Applications/Studiums-Manager.app` |
+| Windows | Doppelklick auf **Installieren.bat** | Startmenü oder Verknüpfung auf dem Desktop |
+| Linux | `./installieren.sh` | Anwendungsmenü |
 
-Im Browser statt im eigenen Fenster: `python3 starten.py --browser`
+Die Installation legt im Programmordner eine eigene Python-Umgebung (`.venv`) an, installiert die Pakete aus `requirements.txt` (einmalig etwa eine Minute) und richtet den Starter ein. Der Starter öffnet das Programm in einem eigenen Fenster, ohne Terminal. Neue Pakete nach einem Update installiert er beim Start selbst nach.
+
+- **Ordner verschoben?** Installation einfach noch einmal ausführen.
+- **Starter entfernen:** `python3 installieren.py --entfernen` (Daten bleiben erhalten).
+- **Linux:** Für das eigene Fenster braucht es GTK mit WebKit (`sudo apt install python3-gi gir1.2-webkit2-4.1`). Ohne öffnet sich das Programm im Browser und beendet sich 15 Minuten nach dem Schließen des Tabs.
+- **macOS-Protokoll:** `~/Library/Logs/Studiums-Manager.log`
 
 ## Kalender verbinden
 
@@ -104,7 +109,7 @@ Die Kalender-Links enthalten einen persönlichen Schlüssel. Behandle sie wie ei
 ## Entwicklung
 
 ```
-python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
+python3 installieren.py --nicht-starten
 .venv/bin/python -m unittest discover -s tests
 .venv/bin/python -m studienmanager --browser
 ```
