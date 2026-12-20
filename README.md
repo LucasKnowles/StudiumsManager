@@ -1,10 +1,11 @@
 # Studiums-Manager
 
-Ein Programm, das alles rund ums Studium an einem Ort sammelt. Version 0.3 enthält:
+Ein Programm, das alles rund ums Studium an einem Ort sammelt. Version 0.4 enthält:
 
 - den **Kalender**: Lehrveranstaltungen, Klausuren und Abgaben, automatisch aus LSF und Moodle geholt, mit Erinnerungen als Systembenachrichtigung
 - die **Modulübersicht**: aktuelle Module mit Lehrenden, allen Moodle-Aufgaben und deren Abgabestatus
 - das **E-Mail-Postfach** der Hochschule: lesen, suchen, antworten, Mails den Modulen zugeordnet
+- die **Lernsets** (aus dem Lernset-Programm): Karteikarten mit Wiederholungsplan für Multiple Choice, Freitext, Rechen- und Programmieraufgaben
 
 Läuft auf macOS, Windows und Linux (Python 3.9 oder neuer).
 
@@ -63,6 +64,16 @@ Formatierte Mails werden abgeschottet angezeigt: ohne Skripte und ohne Bilder od
 
 Für den Mailabruf braucht das Programm dein Passwort dauerhaft. Es liegt im Schlüsselbund deines Betriebssystems (macOS-Schlüsselbund, Windows-Anmeldeinformationen, Linux Secret Service). Gibt es keinen, liegt es in `mail.json` im Datenordner (nur für dich lesbar). „Postfach trennen“ in den Einstellungen löscht es wieder.
 
+## Lernsets
+
+Unter **Lernsets** lernst du mit `.LRNSET`-Dateien wie im bisherigen Lernset-Programm: Lernen nach Wiederholungsplan, Schwächen üben, Prüfungssimulation, Statistik. Das Dateiformat steht in [LRNSET_FORMAT.md](LRNSET_FORMAT.md), eine Vorlage in `Vorlage.LRNSET`.
+
+- **Übernahme:** Beim ersten Start werden Lernfortschritt, Einstellungen, Prüfungstermine und Lernsets des alten Lernset-Programms in den Datenordner kopiert (Ordner `Lernsets`). Am alten Programm wird nichts geändert.
+- **Prüfungstermin aus dem Kalender:** Steht im Kalender eine Klausur, die zum Lernset passt (gleiches Modulkürzel in Klammern, z. B. `(CE30)`, oder ähnlicher Name), plant das Lernset automatisch auf diesen Tag hin. Ein selbst eingetragener Termin geht vor.
+- **Modulseite:** Passende Lernsets stehen auf der Seite des Moduls, ein Klick startet sie.
+- **Code-Aufgaben:** Python, C, C++, Java, JavaScript und Bash mit automatischen Tests; VHDL, Verilog und Assembler mit Syntaxhervorhebung und Selbstbewertung. Der Editor rückt automatisch ein und schließt Klammern.
+- **Erinnerung:** Einmal am Tag ab der eingestellten Uhrzeit (Lernsets → Einstellungen) kommt eine Mitteilung, wenn Fragen fällig sind. Das läuft über dieselbe Hintergrundprüfung wie die Kalender-Erinnerungen.
+
 ## Kalender bedienen
 
 - **Ansichten:** Woche, Monat, Liste (Tasten `W`, `M`, `L`; `←`/`→` blättern, `T` springt zu heute)
@@ -82,7 +93,7 @@ Solange das Programm läuft, prüft es jede Minute. Mit *Auch erinnern, wenn das
 
 ## Deine Daten
 
-Termine, Kalender-Links und Einstellungen liegen **nur auf deinem Rechner**, nie im Programmordner und damit nie auf GitHub:
+Termine, Kalender-Links, Lernfortschritt und Einstellungen liegen **nur auf deinem Rechner**, nie im Programmordner und damit nie auf GitHub:
 
 - macOS: `~/Library/Application Support/StudiumsManager/`
 - Windows: `%APPDATA%\StudiumsManager\`
@@ -106,10 +117,10 @@ Aufbau:
 - `studienmanager/mail.py` – E-Mail per IMAP/SMTP, Passwort im Schlüsselbund
 - `studienmanager/store.py` – SQLite-Datenbank und Einstellungen
 - `studienmanager/notify.py` – Benachrichtigungen und Hintergrund-Erinnerung je Betriebssystem
+- `studienmanager/lernen/` – Lernsets: Format, Wiederholungsplan (SM-2), Bewertung, Code ausführen
 - `studienmanager/server.py` – lokaler Server (nur 127.0.0.1, mit Zugriffsschlüssel)
 - `studienmanager/web/` – Oberfläche
 
 ## Geplant
 
-- Lernfunktion (aus dem Lernset-Programm übernommen)
 - Optionale Anmeldung mit dem Claude-Konto für Zusammenfassungen und Fragen zu Terminen

@@ -9,6 +9,31 @@ import webbrowser
 from . import __version__
 
 
+def _lernset_uebernehmen() -> None:
+    """Beim ersten Start Lernsets und Fortschritt des alten Lernset-Programms übernehmen (nur kopieren)."""
+    import os
+    import plistlib
+    from .lernen.store import migrate_from_old_lernset
+    from .store import data_dir
+    candidates = []
+    plist = os.path.expanduser("~/Library/LaunchAgents/de.lernset.erinnerung.plist")
+    try:
+        with open(plist, "rb") as fh:
+            wd = plistlib.load(fh).get("WorkingDirectory")
+        if wd:
+            candidates.append(os.path.join(wd, "Lernsets"))
+    except (OSError, ValueError, plistlib.InvalidFileException):
+        pass
+    candidates.append(os.path.expanduser("~/Desktop/AITest/Lernset-Programm/Lernsets"))
+    try:
+        done = migrate_from_old_lernset(data_dir(), old_sets_dirs=candidates)
+    except Exception as exc:  # noqa: BLE001
+        print("Lernset-Übernahme fehlgeschlagen:", exc)
+        return
+    if done:
+        print("Aus dem Lernset-Programm übernommen:", ", ".join(done))
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="studienmanager", description="Studiums-Manager")
     parser.add_argument("--browser", action="store_true", help="im Standardbrowser statt im eigenen Fenster öffnen")
@@ -20,6 +45,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     from .app import App, start_background_loop
+    _lernset_uebernehmen()
     app = App()
 
     if args.sync:
@@ -32,7 +58,7 @@ def main(argv: list[str] | None = None) -> int:
         app.sync_all(only_stale=True)
         app.moodle_sync(only_stale=True)
         mails = app.mail_check_new()
-        sent = app.check_and_notify()
+        sent = app.check_and_notify() + app.lernen_check()
         print(time.strftime("%Y-%m-%d %H:%M"), "–", "; ".join(sent + [f"Mail: {m}" for m in mails]) or "nichts fällig")
         return 0
 

@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="app-token" content="__APP_TOKEN__">
+<title>Lernset</title>
+<link rel="stylesheet" href="vendor/codemirror/codemirror.css">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<div class="shell">
+  <nav class="side" aria-label="Hauptmenü">
+    <div class="brand">Lernset</div>
+    <button class="nav" data-go="library">Bibliothek</button>
+    <button class="nav" data-go="stats">Statistik</button>
+    <button class="nav" data-go="settings">Einstellungen</button>
+    <button class="nav" data-go="help">Format &amp; Hilfe</button>
+    <div class="side-foot" id="side-foot"></div>
+  </nav>
+  <main id="main" tabindex="-1"><p class="muted pad">Lade …</p></main>
+</div>
+<div id="modal" class="modal" hidden></div>
+<div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+<input type="file" id="file-input" accept=".lrnset,.LRNSET,application/json" multiple hidden>
+<script src="vendor/codemirror/codemirror.js"></script>
+<script src="vendor/codemirror/python.js"></script>
+<script src="vendor/codemirror/clike.js"></script>
+<script src="vendor/codemirror/javascript.js"></script>
+<script src="vendor/codemirror/shell.js"></script>
+<script src="vendor/codemirror/vhdl.js"></script>
+<script src="vendor/codemirror/verilog.js"></script>
+<script src="vendor/codemirror/gas.js"></script>
+<script src="vendor/codemirror/matchbrackets.js"></script>
+<script src="vendor/codemirror/closebrackets.js"></script>
+<script src="vendor/codemirror/active-line.js"></script>
+<script src="vendor/codemirror/comment.js"></script>
+<script src="vendor/codemirror/runmode.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

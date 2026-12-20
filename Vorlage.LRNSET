@@ -1,0 +1,77 @@
+{
+  "format": "LRNSET",
+  "version": 1,
+  "id": "mein-thema",
+  "title": "Mein Thema",
+  "subject": "Kurs, Semester, Dozent",
+  "description": "Worum es in diesem Lernset geht.",
+  "author": "Dein Name",
+  "language": "de",
+  "exam_date": "2027-02-15",
+  "topics": ["Grundlagen", "Rechnen", "Programmieren"],
+  "questions": [
+    {
+      "id": "mc-1",
+      "type": "mc",
+      "topic": "Grundlagen",
+      "question": "Welche Einheit hat die **Kapazität**?",
+      "options": ["Henry", "Farad", "Siemens", "Tesla"],
+      "correct": [1],
+      "explanation": "C = Q/U, also A·s/V = Farad."
+    },
+    {
+      "id": "mc-2",
+      "type": "mc",
+      "topic": "Grundlagen",
+      "question": "Welche Bauteile sind **passiv**? (mehrere richtig)",
+      "options": ["Widerstand", "Kondensator", "Transistor", "Spule"],
+      "correct": [0, 1, 3]
+    },
+    {
+      "id": "text-1",
+      "type": "text",
+      "topic": "Grundlagen",
+      "question": "Erkläre, was eine Z-Diode in Sperrrichtung macht.",
+      "answer": "Ab der Z-Spannung bricht sie kontrolliert durch und hält die Spannung nahezu konstant, ohne Schaden zu nehmen.",
+      "keywords": ["durchbruch|bricht", "konstant|stabil", "z-spannung|uz"],
+      "keywords_min": 2,
+      "hint": "Denk an den Namen „Durchbruch“."
+    },
+    {
+      "id": "num-1",
+      "type": "number",
+      "topic": "Rechnen",
+      "question": "Rote LED (2,0 V, 20 mA) an 5 V. Wie groß ist der Vorwiderstand?",
+      "answer": 150,
+      "unit": "Ω",
+      "tolerance": 0.02,
+      "solution": "RV = (5 V − 2 V) / 20 mA = 150 Ω"
+    },
+    {
+      "id": "code-py-1",
+      "type": "code",
+      "language": "python",
+      "topic": "Programmieren",
+      "question": "Schreibe `quadrat(x)`, die x² zurückgibt.",
+      "starter": "def quadrat(x):\n    ",
+      "solution": "def quadrat(x):\n    return x * x",
+      "tests": [
+        {"call": "quadrat(3)", "expected": 9},
+        {"call": "quadrat(-1.5)", "expected": 2.25}
+      ]
+    },
+    {
+      "id": "code-c-1",
+      "type": "code",
+      "language": "c",
+      "topic": "Programmieren",
+      "question": "Lies zwei ganze Zahlen ein und gib ihre Summe aus.",
+      "starter": "#include <stdio.h>\n\nint main(void)\n{\n    \n    return 0;\n}\n",
+      "solution": "#include <stdio.h>\n\nint main(void)\n{\n    int a, b;\n    scanf(\"%d %d\", &a, &b);\n    printf(\"%d\\n\", a + b);\n    return 0;\n}\n",
+      "tests": [
+        {"stdin": "2 3", "expected_stdout": "5"},
+        {"stdin": "-4 10", "expected_stdout": "6"}
+      ]
+    }
+  ]
+}

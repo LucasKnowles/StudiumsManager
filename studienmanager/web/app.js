@@ -126,6 +126,8 @@ function applyTheme() {
   const t = state.meta.settings.theme;
   const dark = t === "dark" || (t === "auto" && matchMedia("(prefers-color-scheme: dark)").matches);
   document.documentElement.dataset.theme = dark ? "dark" : "light";
+  const frame = document.getElementById("lernen-frame");
+  if (frame?.getAttribute("src")) frame.contentWindow?.postMessage({ type: "lernen:theme", theme: document.documentElement.dataset.theme }, location.origin);
 }
 matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => state.meta && applyTheme());
 
@@ -137,11 +139,38 @@ async function loadMeta() {
 
 function render() {
   closeModal();
+  const frame = document.getElementById("lernen-frame");
+  frame.hidden = state.page !== "lernen";
+  $main.hidden = state.page === "lernen";
+  if (state.page === "lernen") return renderLernen();
   if (state.page === "calendar") return renderCalendar();
   if (state.page === "sources") return renderSources();
   if (state.page === "modules") return renderModules();
   if (state.page === "mail") return renderMail();
   if (state.page === "settings") return renderSettings();
+}
+
+/* ---------- Lernsets (eigene Seite im Rahmen, behält ihren Zustand) ---------- */
+function renderLernen(setId) {
+  const frame = document.getElementById("lernen-frame");
+  const theme = document.documentElement.dataset.theme;
+  if (!frame.getAttribute("src")) {
+    const q = new URLSearchParams({ embedded: "1", theme });
+    if (setId) q.set("set", setId);
+    frame.src = `/lernen/?${q}`;
+  } else {
+    frame.contentWindow?.postMessage({ type: "lernen:theme", theme }, location.origin);
+    if (setId) frame.contentWindow?.postMessage({ type: "lernen:open-set", setId }, location.origin);
+  }
+}
+function openLernset(setId) {
+  state.moduleId = null;
+  state.page = "lernen";
+  document.querySelectorAll(".nav[data-go]").forEach((b) => b.setAttribute("aria-current", b.dataset.go === "lernen" ? "page" : "false"));
+  closeModal();
+  document.getElementById("lernen-frame").hidden = false;
+  $main.hidden = true;
+  renderLernen(setId);
 }
 
 /* ---------- Kalender ---------- */
@@ -797,7 +826,14 @@ async function renderModule(id) {
       data.events.length ? h("div", {}, data.events.slice(0, 12).map((ev) => h("button", evButtonAttrs(ev, "lev"),
         h("span", { class: "t" }, fmtDayShort.format(parseLocal(ev.start))), h("span", { class: "dot" }),
         h("span", {}, h("b", {}, ev.title), " ", h("span", { class: "meta" }, [timeRange(ev), ev.location].filter(Boolean).join(" · "))))))
-        : h("p", { class: "muted", style: "margin:0" }, "Keine Termine mit diesem Modulnamen im Kalender gefunden.")))));
+        : h("p", { class: "muted", style: "margin:0" }, "Keine Termine mit diesem Modulnamen im Kalender gefunden.")),
+    h("div", { class: "card" }, h("h2", {}, "Lernsets"),
+      (data.lernsets || []).length ? h("div", {}, data.lernsets.map((s) => h("button", { class: "lset", onclick: () => openLernset(s.id) },
+        h("span", { style: "flex:1;min-width:0" }, h("b", {}, s.title), h("div", { class: "small muted" },
+          [s.due ? `${s.due} fällig` : "nichts fällig", s.new ? `${s.new} neu` : "", `${s.total} Fragen`].filter(Boolean).join(" · "))),
+        h("span", { class: "bar", title: `Wissensstand ${s.knowledge} %` }, h("i", { style: `width:${s.knowledge}%` })),
+        h("span", { class: "small muted", style: "width:3.5em;text-align:right" }, `${s.knowledge} %`))))
+        : h("p", { class: "muted", style: "margin:0" }, "Kein passendes Lernset gefunden. Lernsets werden über den Titel (oder das Modulkürzel in Klammern) zugeordnet.")))));
 }
 
 function moodleConnectCard(m) {
@@ -1275,7 +1311,7 @@ document.addEventListener("keydown", (e) => {
   state.view = state.meta.settings.default_view || "week";
   let start = decodeURIComponent(location.hash.slice(1));
   if (start.startsWith("mod=")) { state.moduleId = start.slice(4); start = "modules"; }
-  setPage(["calendar", "modules", "mail", "sources", "settings"].includes(start) ? start : "calendar");
+  setPage(["calendar", "modules", "mail", "lernen", "sources", "settings"].includes(start) ? start : "calendar");
   loadModules();
   refreshMailBadge();
   setInterval(refreshMailBadge, 2 * 60 * 1000);

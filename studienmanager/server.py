@@ -61,6 +61,8 @@ def make_handler(app: App, token: str):
         def _static(self, path: str):
             if path in ("", "/"):
                 path = "/index.html"
+            elif path.endswith("/"):
+                path += "index.html"
             full = os.path.normpath(os.path.join(WEB_DIR, path.lstrip("/")))
             if not full.startswith(WEB_DIR + os.sep) or not os.path.isfile(full):
                 self.send_error(404)
@@ -79,8 +81,35 @@ def make_handler(app: App, token: str):
             self.end_headers()
             self.wfile.write(data)
 
+        def _lernen(self, method: str, url):
+            from .lernen import app as lern_app
+            from .lernen.lrnset import LrnsetError
+            if not self._authorized():
+                return self._json({"error": "Nicht erlaubt"}, 403)
+            path = url.path[len("/lernen"):]
+            try:
+                if method == "GET":
+                    q = {k: v[0] for k, v in parse_qs(url.query).items()}
+                    return self._json(lern_app.api_get(app.lernen, path, q))
+                return self._json(lern_app.api_post(app.lernen, path, self._body(), notify.send))
+            except LookupError as exc:
+                if isinstance(exc, KeyError):
+                    return self._json({"error": f"Fehlt oder unbekannt: {exc}"}, 400)
+                return self._json({"error": "Unbekannte Anfrage"}, 404)
+            except (ValueError, LrnsetError) as exc:
+                return self._json({"error": str(exc)}, 400)
+            except Exception as exc:  # noqa: BLE001
+                return self._json({"error": f"{type(exc).__name__}: {exc}"}, 500)
+
         def do_GET(self):
             url = urlparse(self.path)
+            if url.path == "/lernen":
+                self.send_response(302)
+                self.send_header("Location", "/lernen/")
+                self.end_headers()
+                return None
+            if url.path.startswith("/lernen/api/"):
+                return self._lernen("GET", url)
             if not url.path.startswith("/api/"):
                 return self._static(url.path)
             if not self._authorized():
@@ -129,6 +158,8 @@ def make_handler(app: App, token: str):
 
         def do_POST(self):
             url = urlparse(self.path)
+            if url.path.startswith("/lernen/api/"):
+                return self._lernen("POST", url)
             if not self._authorized():
                 return self._json({"error": "Nicht erlaubt"}, 403)
             try:

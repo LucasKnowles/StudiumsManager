@@ -39,6 +39,9 @@ class App:
         self._mail_lock = threading.Lock()
         self.imap_factory = None   # nur für Tests
         self.smtp_factory = None
+        self._lernen = None
+        self._lernen_lock = threading.Lock()
+        self._exam_cache: tuple[float, list[dict]] = (0.0, [])
 
     # --- Termine --------------------------------------------------------------
     def events_between(self, start: dt.datetime, end: dt.datetime, include_errors: list | None = None) -> list[dict]:
@@ -366,7 +369,8 @@ class App:
         events = [e for e in self.events_between(today, today + dt.timedelta(days=120))
                   if not e.get("assignment") and (_norm(e.get("module") or "") in names
                                                   or any(n in _norm(e["title"]) for n in names))]
-        return {"module": m, "assignments": items, "events": events[:40]}
+        return {"module": m, "assignments": items, "events": events[:40],
+                "lernsets": self.lernsets_for_module(m["name"], m.get("shortname") or "")}
 
     # --- E-Mail ---------------------------------------------------------------
     def mail_creds(self) -> dict:
@@ -675,8 +679,91 @@ class App:
         return sent
 
 
+    # --- Lernsets -------------------------------------------------------------
+    @property
+    def lernen(self):
+        """Lernset-Teil (wird erst beim ersten Zugriff geladen)."""
+        with self._lernen_lock:
+            if self._lernen is None:
+                from .lernen import app as lern_app, store as lern_store
+                self._lernen = lern_app.App(
+                    lern_store.Settings(os.path.join(self.secret_dir, "lernen-settings.json")),
+                    lern_store.Store(os.path.join(self.secret_dir, "lernen.db")),
+                    exam_lookup=self.exam_for_lernset)
+            return self._lernen
+
+    def _exam_events(self) -> list[dict]:
+        """Klausuren der nächsten 12 Monate (5 Minuten zwischengespeichert)."""
+        ts, events = self._exam_cache
+        if time.time() - ts < 300:
+            return events
+        now = dt.datetime.now().replace(hour=0, minute=0, second=0, microsecond=0)
+        try:
+            events = [e for e in self.events_between(now, now + dt.timedelta(days=365)) if e["category"] == "klausur"]
+        except Exception:  # noqa: BLE001
+            events = []
+        self._exam_cache = (time.time(), events)
+        return events
+
+    def exam_for_lernset(self, s: dict) -> tuple[str, str] | None:
+        """Nächste Klausur im Kalender, die zum Lernset passt: (JJJJ-MM-TT, Bezeichnung)."""
+        for ev in self._exam_events():
+            if lernset_matches(s.get("title", ""), s.get("subject", ""), f"{ev.get('title', '')} {ev.get('module') or ''}"):
+                return ev["start"][:10], ev["title"]
+        return None
+
+    def lernsets_for_module(self, name: str, shortname: str = "") -> list[dict]:
+        try:
+            lib = self.lernen.library()["sets"]
+        except Exception:  # noqa: BLE001
+            return []
+        text = f"{name} {shortname}"
+        return [{"id": s["id"], "title": s["title"], "due": s["due"], "new": s["new"], "total": s["total"],
+                 "knowledge": s["knowledge"]}
+                for s in lib if lernset_matches(s["title"], s.get("subject", ""), text)]
+
+    def lernen_check(self) -> list[str]:
+        if not self.settings.get("notifications"):
+            return []
+        from .lernen import app as lern_app
+        return [f"Lernset: {t} – {m}" for t, m in lern_app.check_and_notify(self.lernen, notify.send)]
+
+
 def _norm(text: str) -> str:
     return re.sub(r"\s+", " ", (text or "").lower()).strip()
+
+
+_STOP = {"und", "der", "die", "das", "für", "von", "mit", "zur", "zum", "des", "den", "dem", "ein", "eine",
+         "einführung", "grundlagen", "vorlesung", "übung", "klausur", "prüfung", "labor", "modul", "teil"}
+
+
+def _words(text: str) -> set[str]:
+    return {w for w in re.findall(r"[a-zäöüß0-9]+", _norm(text)) if (len(w) >= 4 or re.search(r"\d", w)) and w not in _STOP}
+
+
+def lernset_matches(title: str, subject: str, text: str) -> bool:
+    """Passt ein Lernset (Titel, Untertitel) zu einem Termin- oder Modultext?
+
+    Treffer bei gleichem Modulkürzel in Klammern (z. B. CE30) oder wenn die
+    meisten Wörter des Titels (ohne Klammerzusatz) im Text vorkommen.
+    """
+    text_n = _norm(text)
+    if not text_n:
+        return False
+    for code in re.findall(r"\(([^)]{2,12})\)", title):
+        code = _norm(code)
+        if re.search(r"\d", code) and re.search(rf"(?<![a-z0-9]){re.escape(code)}(?![a-z0-9])", text_n):
+            return True
+    base = re.sub(r"\([^)]*\)", " ", title)
+    for part in [base] + re.split(r"\s+[–-]\s+|:", base):
+        words = _words(part)
+        if not words:
+            continue
+        target = _words(text)
+        hit = sum(1 for w in words if w in target or any(t.startswith(w[:6]) for t in target if len(w) >= 6))
+        if hit >= max(1, round(len(words) * 0.6)) and (hit >= 2 or len(words) == 1):
+            return True
+    return False
 
 
 def strip_html(text: str) -> str:
@@ -738,6 +825,7 @@ def start_background_loop(app: App, interval: float = 60) -> None:
                     last_mail_check = time.time()
                     app.mail_check_new()
                 app.check_and_notify()
+                app.lernen_check()
             except Exception as exc:  # noqa: BLE001
                 print("Hintergrundprüfung fehlgeschlagen:", exc)
             time.sleep(interval)
