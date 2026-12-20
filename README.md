@@ -106,6 +106,8 @@ Termine, Kalender-Links, Lernfortschritt und Einstellungen liegen **nur auf dein
 
 Die Kalender-Links enthalten einen persönlichen Schlüssel. Behandle sie wie ein Passwort.
 
+Welche Datei was enthält und wo Starter, Passwort und Hintergrund-Erinnerung auf jedem System liegen, steht in [DATENABLAGE.md](DATENABLAGE.md).
+
 ## Entwicklung
 
 ```
