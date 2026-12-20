@@ -140,6 +140,7 @@ function render() {
   if (state.page === "calendar") return renderCalendar();
   if (state.page === "sources") return renderSources();
   if (state.page === "modules") return renderModules();
+  if (state.page === "mail") return renderMail();
   if (state.page === "settings") return renderSettings();
 }
 
@@ -844,6 +845,221 @@ function confirmMoodleDisconnect() {
   ]);
 }
 
+/* ---------- E-Mail ---------- */
+const mailState = { folder: "INBOX", folders: null, list: [], hasMore: false, q: "", unseen: false, current: null, showHtml: true };
+const fmtTime = new Intl.DateTimeFormat("de-DE", { hour: "2-digit", minute: "2-digit" });
+const fmtShortDate = new Intl.DateTimeFormat("de-DE", { day: "2-digit", month: "2-digit", year: "2-digit" });
+function mailDate(ts) {
+  if (!ts) return "";
+  const d = new Date(ts * 1000);
+  if (sameDay(d, new Date())) return fmtTime.format(d);
+  if (daysUntil(d) > -7) return new Intl.DateTimeFormat("de-DE", { weekday: "short" }).format(d) + " " + fmtTime.format(d);
+  return fmtShortDate.format(d);
+}
+
+async function refreshMailBadge(value) {
+  const b = document.getElementById("mail-badge");
+  try {
+    const n = value ?? (await api("/api/mail/state")).unread;
+    b.textContent = n > 99 ? "99+" : String(n);
+    b.hidden = !n;
+  } catch { b.hidden = true; }
+}
+
+async function renderMail() {
+  let st;
+  try { st = await api("/api/mail/state"); } catch (e) { toast(e.message, true); return; }
+  if (!st.connected) {
+    $main.replaceChildren(h("div", { class: "scroll" }, h("div", { class: "page stack" }, h("h1", {}, "E-Mail"), mailConnectCard(st))));
+    return;
+  }
+  mailState.st = st;
+  const folders = h("nav", { class: "mfolders", "aria-label": "Ordner" }, h("p", { class: "muted small", style: "padding:6px 10px" }, "Lade Ordner …"));
+  const search = h("input", { type: "text", placeholder: "Suchen (Betreff, Absender)", value: mailState.q });
+  let timer;
+  search.addEventListener("input", () => { clearTimeout(timer); timer = setTimeout(() => { mailState.q = search.value; loadMailList(); }, 400); });
+  const unseen = h("input", { type: "checkbox", checked: mailState.unseen, onchange: () => { mailState.unseen = unseen.checked; loadMailList(); } });
+  const items = h("div", { class: "mlist-items", role: "list" });
+  const reader = h("section", { class: "reader", "aria-label": "Mail" }, h("p", { class: "empty" }, "Wähle links eine Mail aus."));
+  mailState.$items = items; mailState.$reader = reader; mailState.$folders = folders;
+  $main.replaceChildren(h("div", { class: "mailwrap" },
+    folders,
+    h("section", { class: "mlist" },
+      h("div", { class: "mlist-tools" },
+        h("div", { class: "row" },
+          h("button", { class: "btn primary", onclick: () => composeMail() }, "+ Neue Mail"),
+          h("button", { class: "btn icon", title: "Aktualisieren", "aria-label": "Aktualisieren", onclick: () => loadMailList() }, "↻"),
+          st.webmail && /^https:\/\//.test(st.webmail) ? h("button", { class: "btn ghost", onclick: () => window.open(st.webmail, "_blank", "noopener") }, "Webmail") : null),
+        search,
+        h("div", { class: "spread small" }, h("label", { class: "check" }, unseen, "Nur ungelesene"),
+          h("span", { class: "muted" }, st.address))),
+      items),
+    reader));
+  if (st.last_error) toast(st.last_error, true);
+  loadFolders();
+  loadMailList();
+}
+
+async function loadFolders() {
+  try {
+    if (!mailState.folders) mailState.folders = (await api("/api/mail/folders")).folders;
+  } catch (e) { mailState.$folders.replaceChildren(h("p", { class: "error small", style: "padding:6px 10px" }, e.message)); return; }
+  mailState.$folders.replaceChildren(...mailState.folders.map((f) => h("button", {
+    class: "mfolder", "aria-current": String(f.id === mailState.folder), title: f.path,
+    onclick: () => { mailState.folder = f.id; mailState.current = null; loadFolders(); loadMailList();
+      mailState.$reader.replaceChildren(h("p", { class: "empty" }, "Wähle links eine Mail aus.")); },
+  }, f.name)));
+}
+
+let mailListToken = 0;
+async function loadMailList(append = false) {
+  const my = ++mailListToken;
+  const items = mailState.$items;
+  if (!append) items.replaceChildren(h("p", { class: "empty" }, "Lade Mails …"));
+  const before = append && mailState.list.length ? mailState.list[mailState.list.length - 1].uid : "";
+  let res;
+  try {
+    res = await api(`/api/mail/list?folder=${encodeURIComponent(mailState.folder)}&q=${encodeURIComponent(mailState.q)}&unseen=${mailState.unseen ? 1 : 0}&before=${before}`);
+  } catch (e) { items.replaceChildren(h("p", { class: "empty error" }, e.message)); return; }
+  if (my !== mailListToken) return;
+  mailState.list = append ? mailState.list.concat(res.messages) : res.messages;
+  mailState.hasMore = res.has_more;
+  drawMailList();
+  if (mailState.folder === "INBOX") refreshMailBadge();
+}
+
+function drawMailList() {
+  const items = mailState.$items;
+  if (!mailState.list.length) { items.replaceChildren(h("p", { class: "empty" }, mailState.q ? "Nichts gefunden." : "Keine Mails.")); return; }
+  items.replaceChildren(...[...mailState.list.map((m) => h("button", {
+    class: "mitem" + (m.seen ? "" : " unread"), role: "listitem",
+    "aria-current": String(mailState.current && mailState.current.uid === m.uid),
+    onclick: () => openMail(m),
+  },
+    h("div", { class: "l1" }, h("span", { class: "from" }, m.from_name), h("span", { class: "date" }, mailDate(m.date))),
+    h("div", { class: "subj" }, (m.has_attachments ? "📎 " : "") + m.subject),
+    (m.module || m.from_teacher) ? h("div", { class: "tags" },
+      m.from_teacher ? h("span", { class: "tag teach" }, "Lehrende") : null,
+      m.module ? h("span", { class: "tag mod" }, m.module.name) : null) : null)),
+    mailState.hasMore ? h("div", { style: "padding:12px;text-align:center" }, h("button", { class: "btn", onclick: () => loadMailList(true) }, "Ältere laden")) : null].filter(Boolean));
+}
+
+function mailFrame(htmlBody) {
+  // Abgeschottet: keine Skripte, kein Nachladen aus dem Netz, Links öffnen nicht im Programmfenster.
+  const doc = `<!DOCTYPE html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:"><base target="_blank"><style>body{font:15px/1.5 -apple-system,Segoe UI,Helvetica,Arial,sans-serif;color:#1b1d21;margin:18px 22px;overflow-wrap:anywhere}img{max-width:100%}</style></head><body>${htmlBody}</body></html>`;
+  return h("iframe", { sandbox: "", srcdoc: doc, title: "Inhalt der Mail", referrerpolicy: "no-referrer" });
+}
+
+async function openMail(m) {
+  mailState.current = m;
+  drawMailList();
+  const reader = mailState.$reader;
+  reader.replaceChildren(h("p", { class: "empty" }, "Lade Mail …"));
+  let msg;
+  try { msg = await api(`/api/mail/message?folder=${encodeURIComponent(mailState.folder)}&uid=${m.uid}`); }
+  catch (e) { reader.replaceChildren(h("p", { class: "empty error" }, e.message)); return; }
+  if (mailState.current !== m) return;
+  if (!m.seen) { m.seen = true; drawMailList(); refreshMailBadge(); }
+  const body = h("div", { class: "reader-body" });
+  const drawBody = () => body.replaceChildren(msg.html && mailState.showHtml ? mailFrame(msg.html) : h("pre", {}, msg.text || "(kein Text)"));
+  drawBody();
+  const toggle = msg.html ? h("button", { class: "btn ghost small", onclick: () => { mailState.showHtml = !mailState.showHtml; toggle.textContent = mailState.showHtml ? "Nur Text" : "Formatiert"; drawBody(); } }, mailState.showHtml ? "Nur Text" : "Formatiert") : null;
+  const d = msg.date ? new Date(msg.date * 1000) : null;
+  reader.replaceChildren(
+    h("div", { class: "reader-head" },
+      h("h2", {}, msg.subject),
+      h("div", { class: "spread" },
+        h("div", {}, h("b", {}, msg.from_name), " ", h("span", { class: "muted small" }, `<${msg.from}>`),
+          msg.from_teacher ? [" ", h("span", { class: "tag teach" }, "Lehrende")] : null,
+          msg.module ? [" ", h("button", { class: "tag mod", style: "border:none;cursor:pointer", onclick: () => { state.moduleId = msg.module.id; setPage("modules"); } }, msg.module.name)] : null,
+          h("div", { class: "small muted" }, `an ${msg.to.join(", ")}${msg.cc.length ? " · cc " + msg.cc.join(", ") : ""}`)),
+        h("div", { class: "small muted" }, d ? `${fmtDayShort.format(d)} ${fmtTime.format(d)}` : "")),
+      h("div", { class: "row", style: "margin-top:10px" },
+        h("button", { class: "btn", onclick: () => composeMail(msg, false) }, "Antworten"),
+        msg.to.length + msg.cc.length > 1 ? h("button", { class: "btn", onclick: () => composeMail(msg, true) }, "Allen antworten") : null,
+        h("button", { class: "btn ghost", onclick: async () => {
+          const r = await api("/api/mail/flag", { folder: mailState.folder, uid: m.uid, seen: false });
+          m.seen = false; drawMailList(); refreshMailBadge(r.unread); toast("Als ungelesen markiert.");
+        } }, "Ungelesen"),
+        toggle),
+      msg.attachments.length ? h("div", { class: "atts" }, msg.attachments.map((a) => h("button", { class: "btn small", title: "In Downloads speichern", onclick: async () => {
+        try {
+          const r = await api("/api/mail/attachment", { folder: mailState.folder, uid: m.uid, index: a.index });
+          toast(`Gespeichert: ${r.path.split(/[\\/]/).pop()} (Downloads)`);
+          await api("/api/mail/reveal", { path: r.path });
+        } catch (e) { toast(e.message, true); }
+      } }, `📎 ${a.filename} (${Math.max(1, Math.round(a.size / 1024))} KB)`))) : null),
+    body);
+}
+
+function quote(msg) {
+  const d = msg.date ? new Date(msg.date * 1000) : null;
+  const head = `Am ${d ? fmtDayShort.format(d) + " um " + fmtTime.format(d) : "?"} schrieb ${msg.from_name}:`;
+  return "\n\n" + head + "\n" + (msg.text || "").split("\n").map((l) => "> " + l).join("\n");
+}
+
+function composeMail(orig = null, all = false) {
+  const me = (mailState.st && mailState.st.address || "").toLowerCase();
+  let to = "", cc = "", subject = "", body = "";
+  if (orig) {
+    to = orig.reply_to || orig.from;
+    if (all) cc = [...orig.to, ...orig.cc].filter((a) => a && a.toLowerCase() !== me && a !== to).join(", ");
+    subject = /^(re|aw):/i.test(orig.subject) ? orig.subject : `Re: ${orig.subject}`;
+    body = quote(orig);
+  }
+  const f = {
+    to: h("input", { type: "text", value: to, placeholder: "name@htw-berlin.de, …" }),
+    cc: h("input", { type: "text", value: cc }),
+    subject: h("input", { type: "text", value: subject }),
+    body: h("textarea", { style: "min-height:260px;font-family:inherit" }, body),
+  };
+  const err = h("p", { class: "error small", role: "alert" });
+  const sendBtn = h("button", { class: "btn primary", type: "submit" }, "Senden");
+  const split = (v) => v.split(/[,;]/).map((x) => x.trim()).filter(Boolean);
+  openModal([
+    h("h2", {}, orig ? "Antworten" : "Neue Mail"),
+    h("p", { class: "hint" }, `Von ${mailState.st ? mailState.st.address : ""}`),
+    h("form", { class: "stack", onsubmit: async (e) => {
+      e.preventDefault(); err.textContent = ""; sendBtn.disabled = true; sendBtn.textContent = "Sende …";
+      try {
+        const r = await api("/api/mail/send", { to: split(f.to.value), cc: split(f.cc.value), subject: f.subject.value, body: f.body.value,
+          reply_to: orig ? { message_id: orig.message_id, references: orig.references, uid: orig.uid, folder: orig.folder } : null });
+        closeModal(); toast(r.saved_to_sent ? "Gesendet." : "Gesendet (nicht im Ordner „Gesendet“ abgelegt).");
+      } catch (e2) { err.textContent = e2.message; sendBtn.disabled = false; sendBtn.textContent = "Senden"; }
+    } },
+      h("label", { class: "field" }, "An", f.to),
+      h("label", { class: "field" }, "Cc", f.cc),
+      h("label", { class: "field" }, "Betreff", f.subject),
+      f.body, err,
+      h("div", { class: "actions" }, h("button", { class: "btn", type: "button", onclick: closeModal }, "Verwerfen"), sendBtn)),
+  ]);
+  (orig ? f.body : f.to).focus();
+  if (orig) f.body.setSelectionRange(0, 0);
+}
+
+function mailConnectCard(st) {
+  const user = h("input", { type: "text", autocomplete: "username", placeholder: "HTW-Benutzername (s0…)" });
+  const pass = h("input", { type: "password", autocomplete: "current-password" });
+  const addr = h("input", { type: "text", placeholder: "vorname.nachname@htw-berlin.de (optional)" });
+  const name = h("input", { type: "text", placeholder: "Dein Name als Absender (optional)" });
+  const err = h("p", { class: "error small", role: "alert" });
+  const btn = h("button", { class: "btn primary", type: "submit" }, "Verbinden");
+  return h("div", { class: "card stack" },
+    h("h2", {}, "HTW-Postfach verbinden"),
+    h("p", { class: "muted", style: "margin:0" }, `Der Studiums-Manager liest dein Postfach direkt vom Mailserver (${st.host}, IMAP), dasselbe wie im Webmail. Mails von deinen Lehrenden werden dem passenden Modul zugeordnet, und bei neuen Mails bekommst du eine Mitteilung.`),
+    h("form", { class: "stack", onsubmit: async (e) => {
+      e.preventDefault(); err.textContent = ""; btn.disabled = true; btn.textContent = "Verbinde …";
+      try {
+        await api("/api/mail/connect", { user: user.value, password: pass.value, address: addr.value, name: name.value });
+        pass.value = ""; toast("Postfach verbunden."); mailState.folders = null; renderMail();
+      } catch (e2) { err.textContent = e2.message; btn.disabled = false; btn.textContent = "Verbinden"; }
+    } },
+      h("div", { class: "grid2" }, h("label", { class: "field" }, "Benutzername", user), h("label", { class: "field" }, "Passwort", pass)),
+      h("div", { class: "grid2" }, h("label", { class: "field" }, "Absender-Adresse", addr), h("label", { class: "field" }, "Name", name)),
+      h("p", { class: "hint", style: "margin:0" }, "Für den Mailabruf braucht das Programm dein Passwort dauerhaft. Es liegt im Schlüsselbund deines Betriebssystems (macOS: Schlüsselbundverwaltung), nicht im Programmordner und nie auf GitHub."),
+      err, h("div", {}, btn)));
+}
+
 /* ---------- Quellen ---------- */
 function maskUrl(u) {
   if (!u) return "";
@@ -991,6 +1207,17 @@ async function renderSettings() {
     opts.map(([v, l]) => h("option", { value: String(v), selected: String(s[key]) === String(v) }, l)));
   const hours = (from, to) => [...Array(to - from + 1)].map((_, i) => [from + i, `${from + i}:00`]);
   const we = h("input", { type: "checkbox", checked: s.show_weekends, onchange: () => save({ show_weekends: we.checked }) });
+  const mailBox = h("div", {});
+  api("/api/mail/state").then((ms) => {
+    if (!ms.connected) { mailBox.replaceChildren(h("p", { class: "hint", style: "margin:0" }, "Kein Postfach verbunden. Das geht unter „E-Mail“.")); return; }
+    const a = h("input", { type: "text", value: ms.address }), n = h("input", { type: "text", value: ms.name });
+    mailBox.replaceChildren(h("div", { class: "stack" },
+      h("p", { class: "hint", style: "margin:0" }, `Verbunden als ${ms.user} · Passwort ${ms.password_in === "keyring" ? "im Schlüsselbund" : "in einer privaten Datei im Datenordner"}`),
+      h("div", { class: "grid2" }, h("label", { class: "field" }, "Absender-Adresse", a), h("label", { class: "field" }, "Name", n)),
+      h("div", { class: "row" },
+        h("button", { class: "btn", onclick: async () => { try { await api("/api/mail/profile", { address: a.value, name: n.value }); toast("Gespeichert."); } catch (e) { toast(e.message, true); } } }, "Speichern"),
+        h("button", { class: "btn danger", onclick: async () => { await api("/api/mail/disconnect", {}); mailState.folders = null; toast("Postfach getrennt, Passwort gelöscht."); refreshMailBadge(0); renderSettings(); } }, "Postfach trennen"))));
+  }).catch(() => {});
   const mic = h("input", { type: "checkbox", checked: s.moodle_in_calendar, onchange: () => save({ moodle_in_calendar: mic.checked }) });
 
   $main.replaceChildren(h("div", { class: "scroll" }, h("div", { class: "page stack" },
@@ -1013,6 +1240,9 @@ async function renderSettings() {
       h("label", { class: "check" }, we, "Wochenenden anzeigen"),
       h("label", { class: "check" }, mic, "Abgaben aus der Moodle-Verbindung im Kalender zeigen"),
       h("div", { class: "row" }, h("span", {}, "Darstellung"), sel("theme", [["auto", "wie das System"], ["light", "hell"], ["dark", "dunkel"]]))),
+    h("div", { class: "card stack" }, h("h2", {}, "E-Mail"),
+      h("div", { class: "row" }, h("span", {}, "Bei neuen Mails benachrichtigen"), sel("mail_notify", [["all", "bei allen"], ["important", "nur von Lehrenden und zu Modulen"], ["off", "nie"]])),
+      mailBox),
     h("div", { class: "card stack" }, h("h2", {}, "Daten"),
       h("p", { class: "hint" }, "Termine, Kalender-Links und Einstellungen liegen nur auf diesem Rechner, nicht im Programmordner und nicht auf GitHub:"),
       h("code", {}, state.meta.data_dir),
@@ -1045,8 +1275,10 @@ document.addEventListener("keydown", (e) => {
   state.view = state.meta.settings.default_view || "week";
   let start = decodeURIComponent(location.hash.slice(1));
   if (start.startsWith("mod=")) { state.moduleId = start.slice(4); start = "modules"; }
-  setPage(["calendar", "modules", "sources", "settings"].includes(start) ? start : "calendar");
+  setPage(["calendar", "modules", "mail", "sources", "settings"].includes(start) ? start : "calendar");
   loadModules();
+  refreshMailBadge();
+  setInterval(refreshMailBadge, 2 * 60 * 1000);
   // Kalender jede Minute neu zeichnen (Jetzt-Linie, Seitenleiste), aber nicht während ein Dialog offen ist
   setInterval(() => { if (state.page === "calendar" && $modal.hidden) renderCalendar(); }, 5 * 60 * 1000);
 })();

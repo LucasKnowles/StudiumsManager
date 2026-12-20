@@ -31,8 +31,9 @@ def main(argv: list[str] | None = None) -> int:
     if args.check:
         app.sync_all(only_stale=True)
         app.moodle_sync(only_stale=True)
+        mails = app.mail_check_new()
         sent = app.check_and_notify()
-        print(time.strftime("%Y-%m-%d %H:%M"), "–", "; ".join(sent) or "nichts fällig")
+        print(time.strftime("%Y-%m-%d %H:%M"), "–", "; ".join(sent + [f"Mail: {m}" for m in mails]) or "nichts fällig")
         return 0
 
     from .server import start_server

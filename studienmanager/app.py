@@ -8,7 +8,7 @@ import time
 import os
 import re
 
-from . import moodle, notify, termine
+from . import mail, moodle, notify, termine
 from .store import CATEGORIES, Settings, Store, read_secret, write_secret
 from .termine import CATEGORY_LABELS, IcsError
 
@@ -36,6 +36,9 @@ class App:
         self.settings = settings or Settings()
         self.store = store or Store()
         self._sync_lock = threading.Lock()
+        self._mail_lock = threading.Lock()
+        self.imap_factory = None   # nur für Tests
+        self.smtp_factory = None
 
     # --- Termine --------------------------------------------------------------
     def events_between(self, start: dt.datetime, end: dt.datetime, include_errors: list | None = None) -> list[dict]:
@@ -365,6 +368,263 @@ class App:
                                                   or any(n in _norm(e["title"]) for n in names))]
         return {"module": m, "assignments": items, "events": events[:40]}
 
+    # --- E-Mail ---------------------------------------------------------------
+    def mail_creds(self) -> dict:
+        return read_secret(self.secret_dir, "mail")
+
+    def mail_state(self) -> dict:
+        c = self.mail_creds()
+        return {
+            "connected": bool(c.get("user")),
+            "user": c.get("user") or "",
+            "address": c.get("address") or "",
+            "name": c.get("name") or "",
+            "host": c.get("host") or mail.DEFAULT_HOST,
+            "webmail": self.settings.get("webmail_url"),
+            "unread": int(self.store.meta_get("mail_unread", "0") or 0),
+            "last_check": float(self.store.meta_get("mail_last_check", "0") or 0) or None,
+            "last_error": self.store.meta_get("mail_last_error", "") or "",
+            "password_in": c.get("stored_in", ""),
+        }
+
+    def _mailbox(self) -> "mail.Mailbox":
+        c = self.mail_creds()
+        if not c.get("user"):
+            raise mail.MailError("E-Mail ist nicht verbunden.")
+        pw = mail.load_password(c["user"], c)
+        if not pw:
+            raise mail.MailLoginError("Passwort nicht gefunden. Bitte E-Mail neu verbinden.")
+        return mail.Mailbox(c.get("host") or mail.DEFAULT_HOST, c["user"], pw, imap_factory=self.imap_factory)
+
+    def mail_connect(self, user: str, password: str, address: str = "", name: str = "", host: str = "") -> dict:
+        user, address, host = (user or "").strip(), (address or "").strip().lower(), (host or mail.DEFAULT_HOST).strip()
+        if not user or not password:
+            raise ValueError("Bitte Benutzername und Passwort angeben.")
+        if address and not mail.valid_address(address):
+            raise ValueError("Die E-Mail-Adresse sieht nicht gültig aus.")
+        with mail.Mailbox(host, user, password, imap_factory=self.imap_factory) as mb:
+            mb.folders()
+        creds = {"user": user, "host": host, "address": address or f"{user}@htw-berlin.de", "name": (name or "").strip()}
+        creds["stored_in"] = mail.save_password(user, password, creds)
+        write_secret(self.secret_dir, "mail", creds)
+        self.store.meta_set("mail_last_uid", "")
+        self.mail_check_new(notify_new=False)
+        return self.mail_state()
+
+    def mail_disconnect(self) -> None:
+        c = self.mail_creds()
+        if c.get("user"):
+            mail.delete_password(c["user"])
+        write_secret(self.secret_dir, "mail", None)
+        for k in ("mail_unread", "mail_last_uid", "mail_last_error"):
+            self.store.meta_set(k, "")
+
+    def mail_update_profile(self, address: str, name: str) -> None:
+        c = self.mail_creds()
+        if not c.get("user"):
+            raise mail.MailError("E-Mail ist nicht verbunden.")
+        address = (address or "").strip().lower()
+        if not mail.valid_address(address):
+            raise ValueError("Die E-Mail-Adresse sieht nicht gültig aus.")
+        c.update(address=address, name=(name or "").strip())
+        write_secret(self.secret_dir, "mail", c)
+
+    def _module_index(self) -> tuple[dict, list]:
+        """Absender-Adresse → Modul (Lehrende aus Moodle) und Stichwörter für Betreffzeilen."""
+        by_mail, words = {}, []
+        now = time.time()
+        task_names: dict[str, list[str]] = {}
+        for a in self.store.assignments():
+            if len(a["name"]) >= 6:
+                task_names.setdefault(a["module_id"], []).append(_norm(a["name"]))
+        for m in self.store.modules():
+            current = is_current(m["start"], m["end"], now) if m["hidden"] is None else not m["hidden"]
+            for t in m["teachers"]:
+                if t.get("email"):
+                    entry = {"id": m["id"], "name": m["name"], "short": _norm(m.get("shortname") or ""), "current": current,
+                             "tasks": task_names.get(m["id"], [])}
+                    by_mail.setdefault(t["email"].lower(), []).append(entry)
+            if current:
+                for w in {m["name"], m.get("shortname") or ""}:
+                    if len(w) >= 3:
+                        words.append((_norm(w), {"id": m["id"], "name": m["name"]}))
+        return by_mail, words
+
+    def _tag(self, msgs: list[dict]) -> list[dict]:
+        by_mail, words = self._module_index()
+        for m in msgs:
+            subj = _norm(m["subject"])
+            cands = by_mail.get(m["from"]) or []
+            m["from_teacher"] = bool(cands)
+            # Lehrende mit mehreren Modulen: das Modul, das im Betreff steht, sonst ein aktuelles
+            hit = next((c for c in cands if _norm(c["name"]) in subj or any(t in subj for t in c["tasks"]) or (c["short"] and re.search(
+                r"(?<!\w)" + re.escape(c["short"]) + r"(?!\w)", subj))), None) \
+                or next((c for c in cands if c["current"]), None) or (cands[0] if cands else None)
+            if not hit:
+                hit = next((mod for w, mod in words if re.search(r"(?<!\w)" + re.escape(w) + r"(?!\w)", subj)), None)
+            m["module"] = {"id": hit["id"], "name": hit["name"]} if hit else None
+            m["from_moodle"] = "moodle" in m["from"]
+        return msgs
+
+    def mail_folders(self) -> list[dict]:
+        with self._mailbox() as mb:
+            return mb.folders()
+
+    def mail_list(self, folder: str = "INBOX", query: str = "", unseen: bool = False, limit: int = 50,
+                  before: int | None = None) -> dict:
+        query = (query or "").strip()
+        with self._mailbox() as mb:
+            mb.select(folder)
+            uids = mb.search(unseen_only=unseen)
+            if before:
+                uids = [u for u in uids if u < before]
+            if query:
+                q = _norm(query)
+                pool = uids[-1500:]
+                found = []
+                for i in range(len(pool), 0, -300):
+                    chunk = pool[max(0, i - 300):i]
+                    for m in mb.headers(chunk):
+                        if q in _norm(m["subject"]) or q in _norm(m["from_name"]) or q in m["from"]:
+                            found.append(m)
+                    if len(found) >= limit:
+                        break
+                msgs = sorted(found, key=lambda m: m["uid"], reverse=True)[:limit]
+                more = False
+            else:
+                page = uids[-limit:]
+                msgs = mb.headers(page)
+                more = len(uids) > len(page)
+            if folder.upper() == "INBOX" and not query and not unseen and not before:
+                try:
+                    self.store.meta_set("mail_unread", str(mb.unseen_count("INBOX")))
+                except mail.MailError:
+                    pass
+        return {"messages": self._tag(msgs), "has_more": more, "folder": folder}
+
+    def mail_get(self, folder: str, uid: int, mark_seen: bool = True) -> dict:
+        with self._mailbox() as mb:
+            mb.select(folder, readonly=not mark_seen)
+            raw = mb.fetch_raw(int(uid))
+            if mark_seen:
+                try:
+                    mb.set_flag(int(uid), "\\Seen", True)
+                except mail.MailError:
+                    pass
+            try:
+                self.store.meta_set("mail_unread", str(mb.unseen_count("INBOX")))
+            except mail.MailError:
+                pass
+        msg = mail.parse_full(raw)
+        msg.update(uid=int(uid), folder=folder)
+        tagged = self._tag([{"from": msg["from"], "subject": msg["subject"]}])[0]
+        msg["module"], msg["from_teacher"] = tagged["module"], tagged["from_teacher"]
+        return msg
+
+    def mail_flag(self, folder: str, uid: int, seen: bool | None = None, flagged: bool | None = None) -> None:
+        with self._mailbox() as mb:
+            mb.select(folder, readonly=False)
+            if seen is not None:
+                mb.set_flag(int(uid), "\\Seen", bool(seen))
+            if flagged is not None:
+                mb.set_flag(int(uid), "\\Flagged", bool(flagged))
+            try:
+                self.store.meta_set("mail_unread", str(mb.unseen_count("INBOX")))
+            except mail.MailError:
+                pass
+
+    def mail_attachment(self, folder: str, uid: int, index: int) -> str:
+        with self._mailbox() as mb:
+            mb.select(folder)
+            raw = mb.fetch_raw(int(uid))
+        name, _ctype, data = mail.attachment_bytes(raw, int(index))
+        name = re.sub(r'[\\/:*?"<>|\x00-\x1f]', "_", name).strip(". ") or "anhang"
+        folder_path = os.path.join(os.path.expanduser("~"), "Downloads")
+        if not os.path.isdir(folder_path):
+            folder_path = os.path.expanduser("~")
+        base, ext = os.path.splitext(name)
+        path = os.path.join(folder_path, name)
+        n = 1
+        while os.path.exists(path):
+            n += 1
+            path = os.path.join(folder_path, f"{base} ({n}){ext}")
+        with open(path, "wb") as fh:
+            fh.write(data)
+        return path
+
+    def mail_send(self, to: list[str], cc: list[str], subject: str, body: str, reply_to: dict | None = None) -> dict:
+        c = self.mail_creds()
+        if not c.get("user"):
+            raise mail.MailError("E-Mail ist nicht verbunden.")
+        to = [a.strip() for a in to if a.strip()]
+        cc = [a.strip() for a in cc if a.strip()]
+        if not to:
+            raise ValueError("Bitte mindestens einen Empfänger angeben.")
+        bad = [a for a in to + cc if not mail.valid_address(a)]
+        if bad:
+            raise ValueError(f"Ungültige Adresse: {', '.join(bad)}")
+        if not (subject or "").strip():
+            raise ValueError("Bitte einen Betreff angeben.")
+        reply_to = reply_to or {}
+        msg = mail.build_message(c["address"], c.get("name", ""), to, cc, subject.strip(), body or "",
+                                 reply_to.get("message_id", ""), reply_to.get("references", ""))
+        pw = mail.load_password(c["user"], c)
+        if not pw:
+            raise mail.MailLoginError("Passwort nicht gefunden. Bitte E-Mail neu verbinden.")
+        mail.send(c.get("host") or mail.DEFAULT_HOST, c["user"], pw, msg, smtp_factory=self.smtp_factory)
+        saved = False
+        try:
+            with self._mailbox() as mb:
+                sent = next((f for f in mb.folders() if f["special"] == "sent"), None)
+                if sent:
+                    mb.conn.append('"' + sent["id"].replace('"', '\\"') + '"', "(\\Seen)", None, msg.as_bytes())
+                    saved = True
+                if reply_to.get("uid") and reply_to.get("folder"):
+                    mb.select(reply_to["folder"], readonly=False)
+                    mb.set_flag(int(reply_to["uid"]), "\\Answered", True)
+        except mail.MailError:
+            pass
+        return {"ok": True, "saved_to_sent": saved}
+
+    def mail_check_new(self, notify_new: bool = True) -> list[str]:
+        """Neue Mails im Posteingang erkennen und je nach Einstellung benachrichtigen."""
+        if not self.mail_creds().get("user") or not self._mail_lock.acquire(blocking=False):
+            return []
+        try:
+            with self._mailbox() as mb:
+                mb.select("INBOX")
+                validity = mb.uidvalidity()
+                uids = mb.search()
+                unseen = set(mb.search(unseen_only=True))
+                self.store.meta_set("mail_unread", str(len(unseen)))
+                stored = (self.store.meta_get("mail_last_uid", "") or "").split(":")
+                last = int(stored[1]) if len(stored) == 2 and stored[0] == validity and stored[1].isdigit() else None
+                new = [u for u in uids if last is not None and u > last and u in unseen]
+                headers = mb.headers(new[-20:]) if new else []
+                if uids:
+                    self.store.meta_set("mail_last_uid", f"{validity}:{max(uids)}")
+            self.store.meta_set("mail_last_check", str(time.time()))
+            self.store.meta_set("mail_last_error", "")
+        except mail.MailError as exc:
+            self.store.meta_set("mail_last_error", str(exc))
+            return []
+        finally:
+            self._mail_lock.release()
+        mode = self.settings.get("mail_notify")
+        if not notify_new or mode == "off" or not self.settings.get("notifications") or not headers:
+            return []
+        msgs = self._tag(headers)
+        if mode == "important":
+            msgs = [m for m in msgs if m["from_teacher"] or m["module"]]
+        sent = []
+        for m in msgs[:5]:
+            sub = m["module"]["name"] if m["module"] else ""
+            notify.send(f"Neue Mail: {m['from_name']}", m["subject"], subtitle=sub)
+            sent.append(m["subject"])
+        if len(msgs) > 5:
+            notify.send("Neue Mails", f"und {len(msgs) - 5} weitere")
+        return sent
+
     # --- Erinnerungen ---------------------------------------------------------
     def reminder_offsets(self, ev: dict) -> list[int]:
         if ev.get("done"):
@@ -467,12 +727,16 @@ def start_background_loop(app: App, interval: float = 60) -> None:
     def loop():
         time.sleep(3)
         last_sync_check = 0.0
+        last_mail_check = 0.0
         while True:
             try:
                 if time.time() - last_sync_check > 600:
                     last_sync_check = time.time()
                     app.sync_all(only_stale=True)
                     app.moodle_sync(only_stale=True)
+                if time.time() - last_mail_check > 300:
+                    last_mail_check = time.time()
+                    app.mail_check_new()
                 app.check_and_notify()
             except Exception as exc:  # noqa: BLE001
                 print("Hintergrundprüfung fehlgeschlagen:", exc)

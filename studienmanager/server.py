@@ -11,7 +11,7 @@ import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
-from . import __version__, moodle, notify
+from . import __version__, mail, moodle, notify
 from .app import App
 from .store import CATEGORIES, data_dir
 from .termine import CATEGORY_LABELS, IcsError
@@ -110,10 +110,19 @@ def make_handler(app: App, token: str):
                     return self._json(app.module_detail(q["id"]))
                 if url.path == "/api/moodle/state":
                     return self._json(app.moodle_state())
+                if url.path == "/api/mail/state":
+                    return self._json(app.mail_state())
+                if url.path == "/api/mail/folders":
+                    return self._json({"folders": app.mail_folders()})
+                if url.path == "/api/mail/list":
+                    return self._json(app.mail_list(q.get("folder", "INBOX"), q.get("q", ""), q.get("unseen") == "1",
+                                                     min(200, int(q.get("limit", 50))), int(q["before"]) if q.get("before") else None))
+                if url.path == "/api/mail/message":
+                    return self._json(app.mail_get(q.get("folder", "INBOX"), int(q["uid"]), q.get("peek") != "1"))
                 return self._json({"error": "Unbekannte Anfrage"}, 404)
             except KeyError as exc:
                 return self._json({"error": f"Fehlt oder unbekannt: {exc}"}, 400)
-            except (ValueError, IcsError, moodle.MoodleError) as exc:
+            except (ValueError, IcsError, moodle.MoodleError, mail.MailError) as exc:
                 return self._json({"error": str(exc)}, 400)
             except Exception as exc:  # noqa: BLE001
                 return self._json({"error": f"{type(exc).__name__}: {exc}"}, 500)
@@ -171,6 +180,30 @@ def make_handler(app: App, token: str):
                     cfg = moodle.public_config(b.get("site", ""))
                     return self._json({"typeoflogin": cfg.get("typeoflogin"), "sitename": cfg.get("sitename"),
                                        "launchurl": cfg.get("launchurl")})
+                if p == "/api/mail/connect":
+                    return self._json(app.mail_connect(b.get("user", ""), b.get("password", ""), b.get("address", ""),
+                                                       b.get("name", ""), b.get("host", "")))
+                if p == "/api/mail/disconnect":
+                    app.mail_disconnect()
+                    return self._json({"ok": True})
+                if p == "/api/mail/profile":
+                    app.mail_update_profile(b.get("address", ""), b.get("name", ""))
+                    return self._json({"ok": True})
+                if p == "/api/mail/flag":
+                    app.mail_flag(b.get("folder", "INBOX"), int(b["uid"]), b.get("seen"), b.get("flagged"))
+                    return self._json({"ok": True, "unread": app.mail_state()["unread"]})
+                if p == "/api/mail/attachment":
+                    path = app.mail_attachment(b.get("folder", "INBOX"), int(b["uid"]), int(b["index"]))
+                    return self._json({"ok": True, "path": path})
+                if p == "/api/mail/reveal":
+                    open_path(os.path.dirname(b["path"]) if os.path.isfile(b.get("path", "")) else os.path.expanduser("~/Downloads"))
+                    return self._json({"ok": True})
+                if p == "/api/mail/send":
+                    return self._json(app.mail_send(b.get("to") or [], b.get("cc") or [], b.get("subject", ""),
+                                                     b.get("body", ""), b.get("reply_to")))
+                if p == "/api/mail/check":
+                    app.mail_check_new(notify_new=False)
+                    return self._json(app.mail_state())
                 if p == "/api/module/update":
                     fields = {k: b[k] for k in ("hidden", "note") if k in b}
                     if "hidden" in fields and fields["hidden"] is not None:
@@ -194,7 +227,7 @@ def make_handler(app: App, token: str):
                 return self._json({"error": "Unbekannte Anfrage"}, 404)
             except KeyError as exc:
                 return self._json({"error": f"Fehlt oder unbekannt: {exc}"}, 400)
-            except (ValueError, IcsError, moodle.MoodleError) as exc:
+            except (ValueError, IcsError, moodle.MoodleError, mail.MailError) as exc:
                 return self._json({"error": str(exc)}, 400)
             except Exception as exc:  # noqa: BLE001
                 return self._json({"error": f"{type(exc).__name__}: {exc}"}, 500)

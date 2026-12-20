@@ -1,9 +1,10 @@
 # Studiums-Manager
 
-Ein Programm, das alles rund ums Studium an einem Ort sammelt. Version 0.2 enthält:
+Ein Programm, das alles rund ums Studium an einem Ort sammelt. Version 0.3 enthält:
 
 - den **Kalender**: Lehrveranstaltungen, Klausuren und Abgaben, automatisch aus LSF und Moodle geholt, mit Erinnerungen als Systembenachrichtigung
 - die **Modulübersicht**: aktuelle Module mit Lehrenden, allen Moodle-Aufgaben und deren Abgabestatus
+- das **E-Mail-Postfach** der Hochschule: lesen, suchen, antworten, Mails den Modulen zugeordnet
 
 Läuft auf macOS, Windows und Linux (Python 3.9 oder neuer).
 
@@ -48,6 +49,20 @@ Weitere Funktionen:
 - Module, die falsch einsortiert sind, kannst du immer als aktuell oder als früher anzeigen lassen.
 - Die Abgaben erscheinen auch im Kalender. Bereits Abgegebenes ist durchgestrichen und löst keine Erinnerung mehr aus. Steht dieselbe Abgabe auch im Moodle-iCal, wird sie nur einmal angezeigt.
 
+## E-Mail
+
+Unter **E-Mail** verbindest du dein HTW-Postfach mit Benutzername und Passwort. Das Programm spricht direkt mit dem Mailserver (`mail.htw-berlin.de`, IMAP über Port 993 und SMTP über Port 465, beides verschlüsselt), also mit demselben Postfach wie das Webmail.
+
+- Ordner, Suche nach Betreff und Absender, „nur ungelesene“, ältere Mails nachladen
+- Mails lesen (formatiert oder als reiner Text), Anhänge in den Downloads-Ordner speichern
+- Antworten, allen antworten, neue Mail schreiben. Gesendetes landet im Ordner „Gesendet“.
+- Mails von Lehrenden und Mails, deren Betreff ein Modul oder eine Aufgabe nennt, bekommen ein Modul-Etikett. Ein Klick darauf öffnet das Modul.
+- Die Zahl ungelesener Mails steht in der Seitenleiste. Bei neuen Mails kommt eine Mitteilung: bei allen, nur bei wichtigen (von Lehrenden oder zu Modulen) oder nie (Einstellungen → E-Mail).
+
+Formatierte Mails werden abgeschottet angezeigt: ohne Skripte und ohne Bilder oder Inhalte aus dem Internet (kein Tracking).
+
+Für den Mailabruf braucht das Programm dein Passwort dauerhaft. Es liegt im Schlüsselbund deines Betriebssystems (macOS-Schlüsselbund, Windows-Anmeldeinformationen, Linux Secret Service). Gibt es keinen, liegt es in `mail.json` im Datenordner (nur für dich lesbar). „Postfach trennen“ in den Einstellungen löscht es wieder.
+
 ## Kalender bedienen
 
 - **Ansichten:** Woche, Monat, Liste (Tasten `W`, `M`, `L`; `←`/`→` blättern, `T` springt zu heute)
@@ -88,6 +103,7 @@ Aufbau:
 - `studienmanager/termine.py` – iCal lesen, Wiederholungen auflösen, Kategorie erkennen
 - `studienmanager/app.py` – Programmlogik, Abruf, Module, Erinnerungen
 - `studienmanager/moodle.py` – Moodle-Webservice (Anmeldung, Kurse, Aufgaben, Abgabestatus)
+- `studienmanager/mail.py` – E-Mail per IMAP/SMTP, Passwort im Schlüsselbund
 - `studienmanager/store.py` – SQLite-Datenbank und Einstellungen
 - `studienmanager/notify.py` – Benachrichtigungen und Hintergrund-Erinnerung je Betriebssystem
 - `studienmanager/server.py` – lokaler Server (nur 127.0.0.1, mit Zugriffsschlüssel)

@@ -54,6 +54,8 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "default_view": "week",       # month | week | list
     "show_weekends": True,
     "moodle_in_calendar": True,   # Abgaben aus der Moodle-Verbindung im Kalender zeigen
+    "mail_notify": "all",         # all | important (Lehrende/Module) | off
+    "webmail_url": "https://webmail.htw-berlin.de/",
 }
 
 
