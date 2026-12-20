@@ -5,8 +5,11 @@ import datetime as dt
 import threading
 import time
 
-from . import notify, termine
-from .store import CATEGORIES, Settings, Store
+import os
+import re
+
+from . import moodle, notify, termine
+from .store import CATEGORIES, Settings, Store, read_secret, write_secret
 from .termine import CATEGORY_LABELS, IcsError
 
 SOURCE_COLORS = ["#2457a6", "#7a3fb0", "#0f7a6b", "#b4541a", "#a6245a", "#4f6b12"]
@@ -52,8 +55,63 @@ class App:
                     include_errors.append({"source": src["name"], "error": str(exc)})
         for ev in self.store.events():
             out.extend(termine.expand_manual(ev, start, end))
+        if self.settings.get("moodle_in_calendar"):
+            out = self._merge_assignments(out, start, end)
         out.sort(key=termine.sort_key)
         return out
+
+    def _merge_assignments(self, events: list[dict], start: dt.datetime, end: dt.datetime) -> list[dict]:
+        """Abgaben aus der Moodle-Verbindung in den Kalender; doppelte Einträge aus dem Moodle-iCal fallen weg."""
+        modules = {m["id"]: m for m in self.store.modules()}
+        now = time.time()
+        added = []
+        for a in self.store.assignments():
+            if not a["due"]:
+                continue
+            due = dt.datetime.fromtimestamp(a["due"]).replace(second=0, microsecond=0)
+            if not (start <= due < end):
+                continue
+            mod = modules.get(a["module_id"]) or {}
+            st = assignment_status(a, now)
+            added.append({
+                "id": f"assign:{a['id']}",
+                "uid": a["id"],
+                "source_id": None,
+                "source_name": "Moodle (Verbindung)",
+                "title": a["name"],
+                "start": due.isoformat(timespec="minutes"),
+                "end": due.isoformat(timespec="minutes"),
+                "all_day": False,
+                "location": "",
+                "description": "",
+                "url": a.get("url") or "",
+                "category": "abgabe",
+                "module": mod.get("name") or "",
+                "module_id": a["module_id"],
+                "recurring": False,
+                "reminders": None,
+                "note": "",
+                "editable": False,
+                "assignment": True,
+                "status": st,
+                "done": st in ("abgegeben", "bewertet", "erledigt"),
+                "color": None,
+            })
+        if not added:
+            return events
+        keys = {(e["start"], _norm(e["title"])) for e in added}
+        times = {}
+        for e in added:
+            times.setdefault(e["start"], []).append(_norm(e["title"]))
+        def duplicate(ev):
+            if ev.get("source_id") is None or ev["category"] != "abgabe":
+                return False
+            names = times.get(ev["start"])
+            if not names:
+                return False
+            t = _norm(ev["title"])
+            return (ev["start"], t) in keys or any(n and n in t for n in names)
+        return [e for e in events if not duplicate(e)] + added
 
     def range_query(self, start: str, end: str) -> dict:
         errors: list = []
@@ -69,7 +127,7 @@ class App:
             end = termine.parse_local(e["end"] or e["start"])
             return end > now if not e["all_day"] else end.date() > now.date()
         exams = [e for e in events if e["category"] == "klausur" and not_over(e)]
-        due = [e for e in events if e["category"] == "abgabe" and not_over(e)]
+        due = [e for e in events if e["category"] == "abgabe" and not e.get("done") and not_over(e)]
         today = [e for e in events if e["start"][:10] == now.date().isoformat() and not_over(e)]
         return {"exams": exams[:12], "deadlines": due[:12], "today": today}
 
@@ -156,8 +214,161 @@ class App:
         self.store.update_source(sid, ics=ics, last_sync=time.time(), last_error=None,
                                  event_count=termine.count_events(ics))
 
+    # --- Moodle ---------------------------------------------------------------
+    def moodle_creds(self) -> dict:
+        return read_secret(self.secret_dir, "moodle")
+
+    @property
+    def secret_dir(self) -> str:
+        return os.path.dirname(os.path.abspath(self.store.path))
+
+    def moodle_state(self) -> dict:
+        c = self.moodle_creds()
+        return {
+            "connected": bool(c.get("token")),
+            "site": c.get("site") or moodle.DEFAULT_SITE,
+            "fullname": c.get("fullname") or "",
+            "username": c.get("username") or "",
+            "last_sync": float(self.store.meta_get("moodle_last_sync", "0") or 0) or None,
+            "last_error": self.store.meta_get("moodle_last_error", "") or "",
+        }
+
+    def moodle_connect(self, site: str, username: str = "", password: str = "", token: str = "") -> dict:
+        site = moodle.normalize_site(site)
+        if not token:
+            if not username or not password:
+                raise ValueError("Bitte Benutzername und Passwort angeben.")
+            token = moodle.get_token(site, username.strip(), password)
+        client = moodle.Client(site, token.strip())
+        info = client.site_info()
+        if not isinstance(info, dict) or not info.get("userid"):
+            raise moodle.MoodleError("Moodle hat keine Benutzerdaten geliefert.")
+        write_secret(self.secret_dir, "moodle", {
+            "site": site, "token": token.strip(), "userid": info["userid"],
+            "username": info.get("username") or username, "fullname": info.get("fullname") or "",
+        })
+        result = self.moodle_sync()
+        return {**self.moodle_state(), **result}
+
+    def moodle_disconnect(self, forget_data: bool = False) -> None:
+        write_secret(self.secret_dir, "moodle", None)
+        if forget_data:
+            self.store.remove_missing("assignments", set())
+            self.store.remove_missing("modules", set())
+        self.store.meta_set("moodle_last_error", "")
+
+    def moodle_sync(self, only_stale: bool = False) -> dict:
+        creds = self.moodle_creds()
+        if not creds.get("token"):
+            return {"ok": False, "message": "Moodle ist nicht verbunden."}
+        hours = max(0, int(self.settings.get("sync_hours") or 0))
+        last = float(self.store.meta_get("moodle_last_sync", "0") or 0)
+        if only_stale and (hours == 0 or last > time.time() - hours * 3600):
+            return {"ok": True, "message": "aktuell"}
+        try:
+            stats = self._moodle_sync(moodle.Client(creds["site"], creds["token"]), int(creds["userid"]))
+        except moodle.MoodleError as exc:
+            self.store.meta_set("moodle_last_error", str(exc))
+            self.store.meta_set("moodle_last_sync", str(time.time()))
+            return {"ok": False, "message": str(exc)}
+        self.store.meta_set("moodle_last_error", "")
+        self.store.meta_set("moodle_last_sync", str(time.time()))
+        return {"ok": True, "message": f"{stats['modules']} Module, {stats['assignments']} Aufgaben abgerufen.", **stats}
+
+    def _moodle_sync(self, client: "moodle.Client", userid: int) -> dict:
+        now = time.time()
+        courses = client.courses(userid)
+        mods = {}
+        for c in courses:
+            mid = f"moodle:{c['id']}"
+            mods[c["id"]] = mid
+            self.store.upsert_module({
+                "id": mid, "moodle_id": c["id"],
+                "name": strip_html(c.get("displayname") or c.get("fullname") or c.get("shortname") or "Kurs"),
+                "shortname": c.get("shortname") or "",
+                "url": f"{client.site}/course/view.php?id={c['id']}",
+                "start": c.get("startdate") or None, "end": c.get("enddate") or None,
+            })
+        self.store.remove_missing("modules", set(mods.values()), "WHERE id LIKE 'moodle:%'")
+        current_ids = [c["id"] for c in courses if is_current(c.get("startdate"), c.get("enddate"), now)]
+        n_assign = 0
+        seen: set[str] = set()
+        for course in client.assignments(current_ids):
+            mid = mods.get(course.get("id"))
+            if not mid:
+                continue
+            for a in course.get("assignments") or []:
+                aid = f"moodle:{a['id']}"
+                seen.add(aid)
+                try:
+                    st = moodle.submission_summary(client.submission_status(a["id"]))
+                except moodle.LoginError:
+                    raise
+                except moodle.MoodleError:
+                    st = {}
+                self.store.upsert_assignment({
+                    "id": aid, "module_id": mid, "cmid": a.get("cmid"), "name": strip_html(a.get("name") or "Aufgabe"),
+                    "due": a.get("duedate") or None, "cutoff": a.get("cutoffdate") or None,
+                    "opens": a.get("allowsubmissionsfromdate") or None,
+                    "url": f"{client.site}/mod/assign/view.php?id={a['cmid']}" if a.get("cmid") else "",
+                    "intro": strip_html(a.get("intro") or "")[:2000],
+                    "state": st.get("state"), "graded": st.get("graded"), "grade": st.get("grade"),
+                    "submitted_at": st.get("submitted_at"), "nosubmissions": st.get("nosubmissions"),
+                })
+                n_assign += 1
+            self.store.upsert_module({**self.store.module(mid), "teachers": client.teachers(course["id"])})
+        # Aufgaben, die es in aktuellen Kursen nicht mehr gibt, entfernen
+        for mid in (mods[c] for c in current_ids if c in mods):
+            self.store.remove_missing("assignments", seen, "WHERE module_id=?", (mid,))
+        return {"modules": len(courses), "current": len(current_ids), "assignments": n_assign}
+
+    def modules_overview(self, now: float | None = None) -> dict:
+        now = now or time.time()
+        by_module: dict[str, list] = {}
+        for a in self.store.assignments():
+            a["status"] = assignment_status(a, now)
+            by_module.setdefault(a["module_id"], []).append(a)
+        out = []
+        for m in self.store.modules():
+            items = by_module.get(m["id"], [])
+            auto_current = is_current(m["start"], m["end"], now)
+            m["current"] = auto_current if m["hidden"] is None else not m["hidden"]
+            m["semester"] = semester_label(m["start"])
+            m["count_total"] = len(items)
+            m["count_done"] = sum(1 for a in items if a["status"] in ("abgegeben", "bewertet", "erledigt"))
+            m["count_overdue"] = sum(1 for a in items if a["status"] == "überfällig")
+            upcoming = [a for a in items if a["status"] in ("offen", "entwurf") and a["due"]]
+            m["next_due"] = min(upcoming, key=lambda a: a["due"]) if upcoming else None
+            out.append(m)
+        open_items = []
+        for m in out:
+            if not m["current"]:
+                continue
+            for a in by_module.get(m["id"], []):
+                if a["status"] in ("offen", "entwurf", "überfällig"):
+                    open_items.append({**a, "module_name": m["name"]})
+        open_items.sort(key=lambda a: a["due"] or 9e12)
+        return {"modules": out, "open": open_items, "moodle": self.moodle_state()}
+
+    def module_detail(self, mid: str) -> dict:
+        m = self.store.module(mid)
+        now = time.time()
+        m["semester"] = semester_label(m["start"])
+        m["current"] = is_current(m["start"], m["end"], now) if m["hidden"] is None else not m["hidden"]
+        items = self.store.assignments(mid)
+        for a in items:
+            a["status"] = assignment_status(a, now)
+        today = dt.datetime.now().replace(hour=0, minute=0, second=0, microsecond=0)
+        names = {_norm(m["name"]), _norm(m.get("shortname") or "")} - {""}
+        events = [e for e in self.events_between(today, today + dt.timedelta(days=120))
+                  if not e.get("assignment") and (_norm(e.get("module") or "") in names
+                                                  or any(n in _norm(e["title"]) for n in names))]
+        return {"module": m, "assignments": items, "events": events[:40]}
+
     # --- Erinnerungen ---------------------------------------------------------
     def reminder_offsets(self, ev: dict) -> list[int]:
+        if ev.get("done"):
+            return []  # bereits abgegeben
         if ev.get("reminders") is not None:
             return ev["reminders"]
         return self.settings.get("reminders").get(ev["category"], [])
@@ -204,6 +415,53 @@ class App:
         return sent
 
 
+def _norm(text: str) -> str:
+    return re.sub(r"\s+", " ", (text or "").lower()).strip()
+
+
+def strip_html(text: str) -> str:
+    import html
+    text = re.sub(r"<br\s*/?>|</p>", "\n", text or "", flags=re.I)
+    text = re.sub(r"<[^>]+>", "", text)
+    return re.sub(r"\n{3,}", "\n\n", html.unescape(text)).strip()
+
+
+def is_current(start: float | None, end: float | None, now: float) -> bool:
+    """Kurs läuft gerade (oder beginnt bald). Ohne Enddatum: bis 7 Monate nach Beginn."""
+    start = start or 0
+    if start and start > now + 45 * 86400:
+        return False
+    if end:
+        return end >= now - 21 * 86400
+    return not start or start >= now - 210 * 86400
+
+
+def semester_label(start: float | None) -> str:
+    if not start:
+        return ""
+    d = dt.date.fromtimestamp(start)
+    if 3 <= d.month <= 8:
+        return f"SoSe {d.year}"
+    y = d.year if d.month >= 9 else d.year - 1
+    return f"WiSe {y % 100:02d}/{(y + 1) % 100:02d}"
+
+
+def assignment_status(a: dict, now: float) -> str:
+    """offen | entwurf | überfällig | abgegeben | bewertet | erledigt"""
+    if a.get("manual_done") == 1:
+        return "erledigt"
+    if a.get("graded"):
+        return "bewertet"
+    if a.get("manual_done") is None and a.get("state") == "submitted":
+        return "abgegeben"
+    deadline = a.get("cutoff") or a.get("due")
+    if a.get("due") and a["due"] < now:
+        return "überfällig"
+    if deadline and deadline < now:
+        return "überfällig"
+    return "entwurf" if a.get("state") == "draft" else "offen"
+
+
 def start_background_loop(app: App, interval: float = 60) -> None:
     """Solange das Programm läuft: jede Minute Erinnerungen prüfen, Quellen nach Plan abrufen."""
     def loop():
@@ -214,6 +472,7 @@ def start_background_loop(app: App, interval: float = 60) -> None:
                 if time.time() - last_sync_check > 600:
                     last_sync_check = time.time()
                     app.sync_all(only_stale=True)
+                    app.moodle_sync(only_stale=True)
                 app.check_and_notify()
             except Exception as exc:  # noqa: BLE001
                 print("Hintergrundprüfung fehlgeschlagen:", exc)

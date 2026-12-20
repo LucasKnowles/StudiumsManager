@@ -53,6 +53,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "week_end_hour": 21,
     "default_view": "week",       # month | week | list
     "show_weekends": True,
+    "moodle_in_calendar": True,   # Abgaben aus der Moodle-Verbindung im Kalender zeigen
 }
 
 
@@ -97,6 +98,33 @@ class Settings:
                 json.dump(self.values, fh, indent=2, ensure_ascii=False)
             os.replace(tmp, self.path)
             return dict(self.values)
+
+
+def read_secret(folder: str, name: str) -> dict:
+    """Zugangsdaten (z. B. Moodle-Schlüssel) aus einer nur für dich lesbaren Datei."""
+    path = os.path.join(folder, f"{name}.json")
+    try:
+        with open(path, "r", encoding="utf-8") as fh:
+            data = json.load(fh)
+        return data if isinstance(data, dict) else {}
+    except (OSError, json.JSONDecodeError):
+        return {}
+
+
+def write_secret(folder: str, name: str, data: dict | None) -> None:
+    path = os.path.join(folder, f"{name}.json")
+    if not data:
+        if os.path.exists(path):
+            os.remove(path)
+        return
+    fd = os.open(path + ".tmp", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as fh:
+        json.dump(data, fh)
+    os.replace(path + ".tmp", path)
+    try:
+        os.chmod(path, 0o600)
+    except OSError:
+        pass
 
 
 def clean_minutes(values) -> list[int]:
@@ -157,6 +185,37 @@ CREATE TABLE IF NOT EXISTS notified (
     at REAL NOT NULL
 );
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);
+CREATE TABLE IF NOT EXISTS modules (
+    id TEXT PRIMARY KEY,             -- moodle:<kurs-id>
+    moodle_id INTEGER,
+    name TEXT NOT NULL,
+    shortname TEXT,
+    url TEXT,
+    start REAL,
+    end REAL,
+    teachers TEXT,                   -- JSON-Liste
+    hidden INTEGER,                  -- NULL = automatisch (nach Semester), 0 = immer zeigen, 1 = ausblenden
+    note TEXT,
+    synced REAL
+);
+CREATE TABLE IF NOT EXISTS assignments (
+    id TEXT PRIMARY KEY,             -- moodle:<aufgaben-id>
+    module_id TEXT NOT NULL,
+    cmid INTEGER,
+    name TEXT NOT NULL,
+    due REAL,
+    cutoff REAL,
+    opens REAL,
+    url TEXT,
+    intro TEXT,
+    state TEXT,                      -- new | draft | submitted | reopened
+    graded INTEGER DEFAULT 0,
+    grade TEXT,
+    submitted_at REAL,
+    nosubmissions INTEGER DEFAULT 0,
+    manual_done INTEGER,             -- NULL = wie Moodle, 1 = von Hand erledigt, 0 = von Hand offen
+    synced REAL
+);
 """
 
 
@@ -288,6 +347,61 @@ class Store:
             cur = self.db.execute("INSERT OR IGNORE INTO notified(key,at) VALUES(?,?)", (key, time.time()))
             self.db.commit()
             return cur.rowcount == 1
+
+    # --- Module und Abgaben ---------------------------------------------------
+    def modules(self) -> list[dict]:
+        rows = self._all("SELECT * FROM modules ORDER BY start DESC, name")
+        for r in rows:
+            r["teachers"] = json.loads(r["teachers"] or "[]")
+        return rows
+
+    def module(self, mid: str) -> dict:
+        r = self._one("SELECT * FROM modules WHERE id=?", (mid,))
+        if not r:
+            raise KeyError("Modul nicht gefunden")
+        r["teachers"] = json.loads(r["teachers"] or "[]")
+        return r
+
+    def upsert_module(self, m: dict) -> None:
+        """Übernimmt Moodle-Daten; eigene Felder (hidden, note) bleiben erhalten."""
+        self._exec("""INSERT INTO modules(id,moodle_id,name,shortname,url,start,end,teachers,synced)
+                      VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET moodle_id=excluded.moodle_id,
+                      name=excluded.name, shortname=excluded.shortname, url=excluded.url, start=excluded.start,
+                      end=excluded.end, teachers=COALESCE(excluded.teachers, modules.teachers), synced=excluded.synced""",
+                   (m["id"], m.get("moodle_id"), m["name"], m.get("shortname"), m.get("url"), m.get("start"),
+                    m.get("end"), None if m.get("teachers") is None else json.dumps(m["teachers"]), time.time()))
+
+    def update_module(self, mid: str, **fields) -> None:
+        sets = {k: v for k, v in fields.items() if k in ("hidden", "note")}
+        if sets:
+            self._exec(f"UPDATE modules SET {', '.join(f'{k}=?' for k in sets)} WHERE id=?", (*sets.values(), mid))
+
+    def assignments(self, module_id: str | None = None) -> list[dict]:
+        if module_id:
+            return self._all("SELECT * FROM assignments WHERE module_id=? ORDER BY COALESCE(due, 9e12), name", (module_id,))
+        return self._all("SELECT * FROM assignments ORDER BY COALESCE(due, 9e12), name")
+
+    def upsert_assignment(self, a: dict) -> None:
+        keep_status = a.get("state") is None  # ohne Statusabfrage den alten Stand behalten
+        self._exec(f"""INSERT INTO assignments(id,module_id,cmid,name,due,cutoff,opens,url,intro,state,graded,grade,
+                      submitted_at,nosubmissions,synced) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                      ON CONFLICT(id) DO UPDATE SET module_id=excluded.module_id, cmid=excluded.cmid, name=excluded.name,
+                      due=excluded.due, cutoff=excluded.cutoff, opens=excluded.opens, url=excluded.url,
+                      intro=excluded.intro, nosubmissions=excluded.nosubmissions, synced=excluded.synced
+                      {"" if keep_status else ", state=excluded.state, graded=excluded.graded, grade=excluded.grade, submitted_at=excluded.submitted_at"}""",
+                   (a["id"], a["module_id"], a.get("cmid"), a["name"], a.get("due"), a.get("cutoff"), a.get("opens"),
+                    a.get("url"), a.get("intro"), a.get("state"), int(bool(a.get("graded"))), a.get("grade"),
+                    a.get("submitted_at"), int(bool(a.get("nosubmissions"))), time.time()))
+
+    def set_assignment_done(self, aid: str, done) -> None:
+        self._exec("UPDATE assignments SET manual_done=? WHERE id=?", (None if done is None else int(bool(done)), aid))
+
+    def remove_missing(self, table: str, keep_ids: set[str], where: str = "", args=()) -> None:
+        assert table in ("modules", "assignments")
+        rows = self._all(f"SELECT id FROM {table} {where}", args)
+        for r in rows:
+            if r["id"] not in keep_ids:
+                self._exec(f"DELETE FROM {table} WHERE id=?", (r["id"],))
 
     def prune_notifications(self, older_than_days: int = 120) -> None:
         self._exec("DELETE FROM notified WHERE at < ?", (time.time() - older_than_days * 86400,))

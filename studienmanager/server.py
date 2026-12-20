@@ -11,7 +11,7 @@ import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
-from . import __version__, notify
+from . import __version__, moodle, notify
 from .app import App
 from .store import CATEGORIES, data_dir
 from .termine import CATEGORY_LABELS, IcsError
@@ -104,10 +104,16 @@ def make_handler(app: App, token: str):
                     })
                 if url.path == "/api/modules":
                     return self._json({"modules": app.modules()})
+                if url.path == "/api/modules/overview":
+                    return self._json(app.modules_overview())
+                if url.path == "/api/module":
+                    return self._json(app.module_detail(q["id"]))
+                if url.path == "/api/moodle/state":
+                    return self._json(app.moodle_state())
                 return self._json({"error": "Unbekannte Anfrage"}, 404)
             except KeyError as exc:
                 return self._json({"error": f"Fehlt oder unbekannt: {exc}"}, 400)
-            except (ValueError, IcsError) as exc:
+            except (ValueError, IcsError, moodle.MoodleError) as exc:
                 return self._json({"error": str(exc)}, 400)
             except Exception as exc:  # noqa: BLE001
                 return self._json({"error": f"{type(exc).__name__}: {exc}"}, 500)
@@ -153,6 +159,27 @@ def make_handler(app: App, token: str):
                     if b.get("id"):
                         return self._json(app.sync_source(b["id"]))
                     return self._json({"results": app.sync_all()})
+                if p == "/api/moodle/connect":
+                    return self._json(app.moodle_connect(b.get("site", ""), b.get("username", ""),
+                                                         b.get("password", ""), b.get("token", "")))
+                if p == "/api/moodle/disconnect":
+                    app.moodle_disconnect(bool(b.get("forget")))
+                    return self._json({"ok": True})
+                if p == "/api/moodle/sync":
+                    return self._json(app.moodle_sync())
+                if p == "/api/moodle/check":
+                    cfg = moodle.public_config(b.get("site", ""))
+                    return self._json({"typeoflogin": cfg.get("typeoflogin"), "sitename": cfg.get("sitename"),
+                                       "launchurl": cfg.get("launchurl")})
+                if p == "/api/module/update":
+                    fields = {k: b[k] for k in ("hidden", "note") if k in b}
+                    if "hidden" in fields and fields["hidden"] is not None:
+                        fields["hidden"] = 1 if fields["hidden"] else 0
+                    app.store.update_module(b["id"], **fields)
+                    return self._json({"ok": True})
+                if p == "/api/assignment/done":
+                    app.store.set_assignment_done(b["id"], b.get("done"))
+                    return self._json({"ok": True})
                 if p == "/api/settings":
                     return self._json({"settings": app.settings.update(b.get("settings", {}))})
                 if p == "/api/background":
@@ -167,7 +194,7 @@ def make_handler(app: App, token: str):
                 return self._json({"error": "Unbekannte Anfrage"}, 404)
             except KeyError as exc:
                 return self._json({"error": f"Fehlt oder unbekannt: {exc}"}, 400)
-            except (ValueError, IcsError) as exc:
+            except (ValueError, IcsError, moodle.MoodleError) as exc:
                 return self._json({"error": str(exc)}, 400)
             except Exception as exc:  # noqa: BLE001
                 return self._json({"error": f"{type(exc).__name__}: {exc}"}, 500)

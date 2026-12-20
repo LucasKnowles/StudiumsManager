@@ -25,9 +25,12 @@ def main(argv: list[str] | None = None) -> int:
     if args.sync:
         for r in app.sync_all():
             print(f"{r['name']}: {r['message']}")
+        if app.moodle_state()["connected"]:
+            print("Moodle:", app.moodle_sync()["message"])
         return 0
     if args.check:
         app.sync_all(only_stale=True)
+        app.moodle_sync(only_stale=True)
         sent = app.check_and_notify()
         print(time.strftime("%Y-%m-%d %H:%M"), "–", "; ".join(sent) or "nichts fällig")
         return 0

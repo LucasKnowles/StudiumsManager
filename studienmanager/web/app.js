@@ -120,7 +120,7 @@ function setPage(page) {
   document.querySelectorAll(".nav[data-go]").forEach((b) => b.setAttribute("aria-current", b.dataset.go === page ? "page" : "false"));
   render();
 }
-document.querySelectorAll(".nav[data-go]").forEach((b) => b.addEventListener("click", () => setPage(b.dataset.go)));
+document.querySelectorAll(".nav[data-go]").forEach((b) => b.addEventListener("click", () => { state.moduleId = null; setPage(b.dataset.go); }));
 
 function applyTheme() {
   const t = state.meta.settings.theme;
@@ -139,6 +139,7 @@ function render() {
   closeModal();
   if (state.page === "calendar") return renderCalendar();
   if (state.page === "sources") return renderSources();
+  if (state.page === "modules") return renderModules();
   if (state.page === "settings") return renderSettings();
 }
 
@@ -243,8 +244,8 @@ async function maybeOnboarding(viewBox) {
 
 function evButtonAttrs(ev, cls) {
   return {
-    class: `${cls} cat-${ev.category}`,
-    title: `${ev.title}\n${timeRange(ev)}${ev.location ? " · " + ev.location : ""}\n${catLabel(ev.category)}${ev.module ? " · " + ev.module : ""}`,
+    class: `${cls} cat-${ev.category}` + (ev.done ? " done" : ""),
+    title: `${ev.done ? "✓ " : ""}${ev.title}\n${timeRange(ev)}${ev.location ? " · " + ev.location : ""}\n${catLabel(ev.category)}${ev.module ? " · " + ev.module : ""}`,
     onclick: (e) => { e.stopPropagation(); showEvent(ev); },
   };
 }
@@ -453,6 +454,7 @@ function showEvent(ev) {
   const defaults = state.meta.settings.reminders[ev.category] || [];
   const rems = ev.reminders ?? defaults;
   const n = daysUntil(s);
+  if (ev.assignment) return showAssignment(ev);
 
   const kv = h("dl", { class: "kv" },
     h("dt", {}, "Wann"), h("dd", {}, `${when} (${relDays(n)})`),
@@ -641,6 +643,207 @@ function editEvent(ev, preset = {}) {
   });
 }
 
+/* ---------- Abgaben im Kalender ---------- */
+const STATUS_LABEL = { offen: "Offen", entwurf: "Entwurf", "überfällig": "Überfällig", abgegeben: "Abgegeben", bewertet: "Bewertet", erledigt: "Erledigt" };
+function statusChip(st) { return h("span", { class: `st st-${st}` }, STATUS_LABEL[st] || st); }
+function safeLink(url, text) {
+  return url && /^https:\/\//i.test(url) ? h("a", { href: url, target: "_blank", rel: "noopener" }, text) : null;
+}
+async function setDone(id, done) {
+  await api("/api/assignment/done", { id, done });
+}
+
+function showAssignment(ev) {
+  const s = parseLocal(ev.start);
+  const done = ev.done;
+  openModal([
+    h("div", { class: "row cat-abgabe" }, h("span", { class: "dot" }), h("span", { class: "muted" }, "Abgabe aus Moodle"), statusChip(ev.status)),
+    h("h2", {}, ev.title),
+    h("dl", { class: "kv" },
+      h("dt", {}, "Fällig"), h("dd", {}, `${fmtDayLong.format(s)}, ${isoTime(s)} Uhr (${relDays(daysUntil(s))})`),
+      ev.module ? [h("dt", {}, "Modul"), h("dd", {}, ev.module)] : null,
+      h("dt", {}, "Erinnerung"), h("dd", {}, done ? "keine, schon erledigt" : (state.meta.settings.reminders.abgabe || []).map(remLabel).join(", ") + " vorher")),
+    h("div", { class: "actions" },
+      h("button", { class: "btn left", onclick: async () => {
+        await setDone(ev.uid, done ? 0 : 1);
+        toast(done ? "Wieder als offen markiert." : "Als erledigt markiert.");
+        renderCalendar();
+      } }, done ? "Als offen markieren" : "Als erledigt markieren"),
+      ev.module_id ? h("button", { class: "btn", onclick: () => { state.moduleId = ev.module_id; setPage("modules"); } }, "Zum Modul") : null,
+      ev.url ? h("button", { class: "btn primary", onclick: () => window.open(ev.url, "_blank", "noopener") }, "In Moodle öffnen") : null),
+  ]);
+}
+
+/* ---------- Module ---------- */
+function dueText(ts) {
+  if (!ts) return ["ohne Frist", ""];
+  const d = new Date(ts * 1000);
+  return [fmtDM.format(d), `${isoTime(d)} · ${relDays(daysUntil(d))}`];
+}
+
+async function renderModules() {
+  if (state.moduleId) return renderModule(state.moduleId);
+  $main.replaceChildren(h("div", { class: "scroll" }, h("div", { class: "page" }, h("p", { class: "muted" }, "Lade Module …"))));
+  let data;
+  try { data = await api("/api/modules/overview"); } catch (e) { toast(e.message, true); return; }
+  const m = data.moodle;
+  const page = h("div", { class: "page stack" });
+  $main.replaceChildren(h("div", { class: "scroll" }, page));
+
+  if (!m.connected) {
+    page.append(h("h1", {}, "Module & Abgaben"), moodleConnectCard(m));
+    return;
+  }
+  const syncBtn = h("button", { class: "btn", onclick: async () => {
+    syncBtn.disabled = true; syncBtn.textContent = "Rufe ab …";
+    try { const r = await api("/api/moodle/sync", {}); toast(r.message, !r.ok); } catch (e) { toast(e.message, true); }
+    renderModules();
+  } }, "Jetzt abrufen");
+  page.append(h("div", { class: "spread" },
+    h("div", {}, h("h1", { style: "margin:0" }, "Module & Abgaben"),
+      h("div", { class: "small muted" }, `Moodle: ${m.fullname || m.username} · zuletzt abgerufen ${ago(m.last_sync)}`)),
+    h("div", { class: "row" }, syncBtn, h("button", { class: "btn ghost", onclick: () => confirmMoodleDisconnect() }, "Trennen"))));
+  if (m.last_error) page.append(h("div", { class: "warnbar" }, m.last_error));
+
+  // offene Abgaben
+  const openCard = h("div", { class: "card" }, h("h2", {}, `Offene Abgaben (${data.open.length})`));
+  if (!data.open.length) openCard.append(h("p", { class: "muted", style: "margin:0" }, "Alles abgegeben. 🎉"));
+  data.open.forEach((a) => {
+    const [d1, d2] = dueText(a.due);
+    openCard.append(h("div", { class: "open-row" },
+      h("div", { class: "due" + (a.status === "überfällig" ? " error" : "") }, d1, h("small", {}, d2)),
+      h("div", {}, h("b", {}, a.name), h("div", { class: "small muted" }, a.module_name)),
+      h("div", { class: "row" }, statusChip(a.status),
+        h("button", { class: "btn", title: "Als erledigt markieren", onclick: async () => { await setDone(a.id, 1); toast("Als erledigt markiert."); renderModules(); } }, "✓"),
+        a.url ? h("button", { class: "btn", onclick: () => window.open(a.url, "_blank", "noopener") }, "Moodle") : null)));
+  });
+  page.append(openCard);
+
+  const current = data.modules.filter((x) => x.current);
+  const past = data.modules.filter((x) => !x.current);
+  page.append(h("h2", { style: "margin-top:18px" }, `Aktuelle Module (${current.length})`));
+  page.append(current.length ? h("div", { class: "mgrid" }, current.map(moduleCard))
+    : h("p", { class: "muted" }, "Keine aktuellen Kurse erkannt. Unter „Frühere Module“ kannst du Kurse als aktuell markieren."));
+  if (past.length) {
+    const groups = {};
+    past.forEach((x) => (groups[x.semester || "Ohne Semester"] ||= []).push(x));
+    page.append(h("details", { style: "margin-top:12px" },
+      h("summary", { style: "cursor:pointer;font-weight:700" }, `Frühere Module (${past.length})`),
+      Object.entries(groups).map(([sem, list]) => h("div", { style: "margin-top:12px" },
+        h("h3", { class: "muted" }, sem), h("div", { class: "mgrid" }, list.map(moduleCard))))));
+  }
+}
+
+function moduleCard(mod) {
+  const pct = mod.count_total ? Math.round((mod.count_done / mod.count_total) * 100) : 0;
+  const nd = mod.next_due;
+  return h("button", { class: "mcard", onclick: () => { state.moduleId = mod.id; renderModules(); } },
+    h("div", { class: "spread" }, h("span", { class: "small muted" }, [mod.shortname, mod.semester].filter(Boolean).join(" · ")),
+      mod.count_overdue ? h("span", { class: "st st-überfällig" }, `${mod.count_overdue} überfällig`) : null),
+    h("h3", {}, mod.name),
+    mod.teachers.length ? h("div", { class: "small muted" }, mod.teachers.filter((t) => t.role === "Lehrende").map((t) => t.name).join(", ") || mod.teachers[0].name) : null,
+    mod.count_total ? [h("div", { class: "progress", "aria-hidden": "true" }, h("span", { style: `width:${pct}%` })),
+      h("div", { class: "small" }, `${mod.count_done} von ${mod.count_total} Abgaben erledigt`)] : h("div", { class: "small muted" }, "Keine Moodle-Aufgaben"),
+    nd ? h("div", { class: "small" }, "Nächste: ", h("b", {}, nd.name), ` · ${dueText(nd.due).join(", ")}`) : null);
+}
+
+async function renderModule(id) {
+  let data;
+  try { data = await api(`/api/module?id=${encodeURIComponent(id)}`); }
+  catch (e) { state.moduleId = null; toast(e.message, true); return renderModules(); }
+  const mod = data.module;
+  const note = h("textarea", { placeholder: "Eigene Notizen: Prüfungsform, Zulassung, Sprechzeiten …", style: "min-height:110px" }, mod.note || "");
+  note.addEventListener("change", async () => { await api("/api/module/update", { id: mod.id, note: note.value }); toast("Notiz gespeichert."); });
+  const curSel = h("select", { style: "width:auto", onchange: async () => {
+    const v = curSel.value; await api("/api/module/update", { id: mod.id, hidden: v === "auto" ? null : v === "hide" });
+    toast("Gespeichert.");
+  } }, [["auto", "automatisch (nach Semester)"], ["show", "immer bei aktuellen Modulen"], ["hide", "bei früheren Modulen"]].map(([v, l]) =>
+    h("option", { value: v, selected: (mod.hidden === null ? "auto" : mod.hidden ? "hide" : "show") === v }, l)));
+
+  const rows = data.assignments.map((a) => {
+    const [d1, d2] = dueText(a.due);
+    const done = ["abgegeben", "bewertet", "erledigt"].includes(a.status);
+    return h("tr", {},
+      h("td", {}, h("b", {}, a.name), a.intro ? h("div", { class: "small muted", style: "white-space:pre-wrap;max-height:4.5em;overflow:hidden" }, a.intro) : null),
+      h("td", { style: "white-space:nowrap" }, d1, h("div", { class: "small muted" }, d2)),
+      h("td", {}, statusChip(a.status), a.grade ? h("div", { class: "small" }, `Note: ${a.grade}`) : null,
+        a.manual_done !== null ? h("div", { class: "small muted" }, "von Hand gesetzt") : null),
+      h("td", { style: "text-align:right;white-space:nowrap" },
+        a.manual_done !== null
+          ? h("button", { class: "btn ghost small", title: "Wieder den Stand aus Moodle verwenden", onclick: async () => { await setDone(a.id, null); renderModule(id); } }, "Moodle-Stand")
+          : h("button", { class: "btn ghost small", onclick: async () => { await setDone(a.id, done ? 0 : 1); renderModule(id); } }, done ? "Offen" : "✓ Erledigt"),
+        safeLink(a.url, "Moodle")));
+  });
+
+  $main.replaceChildren(h("div", { class: "scroll" }, h("div", { class: "page stack" },
+    h("button", { class: "back", onclick: () => { state.moduleId = null; renderModules(); } }, "‹ Alle Module"),
+    h("div", { class: "spread" },
+      h("div", {}, h("div", { class: "small muted" }, [mod.shortname, mod.semester].filter(Boolean).join(" · ")), h("h1", { style: "margin:0" }, mod.name)),
+      mod.url ? h("button", { class: "btn", onclick: () => window.open(mod.url, "_blank", "noopener") }, "Kurs in Moodle") : null),
+    h("div", { class: "grid2" },
+      h("div", { class: "card stack" }, h("h2", {}, "Lehrende"),
+        mod.teachers.length ? mod.teachers.map((t) => h("div", { class: "teacher" }, h("b", {}, t.name),
+          t.email ? h("a", { href: `mailto:${t.email}` }, t.email) : h("span", { class: "small muted" }, "E-Mail in Moodle nicht sichtbar"),
+          t.role !== "Lehrende" ? h("span", { class: "small muted" }, t.role) : null))
+          : h("p", { class: "muted", style: "margin:0" }, "Keine Lehrenden gefunden (nur bei aktuellen Kursen abgerufen).")),
+      h("div", { class: "card stack" }, h("h2", {}, "Notizen"), note,
+        h("div", { class: "row small" }, h("span", { class: "muted" }, "Anzeigen"), curSel))),
+    h("div", { class: "card" }, h("h2", {}, `Abgaben (${data.assignments.length})`),
+      data.assignments.length ? h("table", { class: "atable" },
+        h("thead", {}, h("tr", {}, h("th", {}, "Aufgabe"), h("th", {}, "Fällig"), h("th", {}, "Status"), h("th", {}))), h("tbody", {}, rows))
+        : h("p", { class: "muted", style: "margin:0" }, mod.current ? "In diesem Kurs gibt es keine Moodle-Aufgaben." : "Aufgaben werden nur für aktuelle Module abgerufen.")),
+    h("div", { class: "card" }, h("h2", {}, "Nächste Termine"),
+      data.events.length ? h("div", {}, data.events.slice(0, 12).map((ev) => h("button", evButtonAttrs(ev, "lev"),
+        h("span", { class: "t" }, fmtDayShort.format(parseLocal(ev.start))), h("span", { class: "dot" }),
+        h("span", {}, h("b", {}, ev.title), " ", h("span", { class: "meta" }, [timeRange(ev), ev.location].filter(Boolean).join(" · "))))))
+        : h("p", { class: "muted", style: "margin:0" }, "Keine Termine mit diesem Modulnamen im Kalender gefunden.")))));
+}
+
+function moodleConnectCard(m) {
+  const site = h("input", { type: "url", value: m.site });
+  const user = h("input", { type: "text", autocomplete: "username", placeholder: "HTW-Benutzername (s0…)" });
+  const pass = h("input", { type: "password", autocomplete: "current-password" });
+  const token = h("input", { type: "text", placeholder: "Schlüssel aus Moodle (32 Zeichen)" });
+  const err = h("p", { class: "error small", role: "alert" });
+  const btn = h("button", { class: "btn primary", type: "submit" }, "Mit Moodle verbinden");
+  const submit = async (useToken) => {
+    err.textContent = ""; btn.disabled = true; btn.textContent = "Verbinde und rufe ab …";
+    try {
+      const r = await api("/api/moodle/connect", useToken ? { site: site.value, token: token.value } : { site: site.value, username: user.value, password: pass.value });
+      pass.value = "";
+      toast(r.message || "Verbunden.", !r.ok);
+      renderModules();
+    } catch (e) { err.textContent = e.message; btn.disabled = false; btn.textContent = "Mit Moodle verbinden"; }
+  };
+  return h("div", { class: "card stack" },
+    h("h2", {}, "Mit Moodle verbinden"),
+    h("p", { class: "muted", style: "margin:0" }, "Der Studiums-Manager holt sich deine Kurse, Aufgaben, den Abgabestatus und die Lehrenden über dieselbe Schnittstelle wie die offizielle Moodle-App. Das läuft danach automatisch, ohne KI."),
+    h("form", { class: "stack", onsubmit: (e) => { e.preventDefault(); submit(false); } },
+      h("label", { class: "field" }, "Moodle-Adresse", site),
+      h("div", { class: "grid2" }, h("label", { class: "field" }, "Benutzername", user), h("label", { class: "field" }, "Passwort", pass)),
+      h("p", { class: "hint", style: "margin:0" }, "Dein Passwort wird nur einmal an Moodle geschickt und nicht gespeichert. Gespeichert wird nur der Zugangsschlüssel, den Moodle zurückgibt, in einer privaten Datei auf diesem Rechner."),
+      err, h("div", {}, btn)),
+    h("details", {}, h("summary", { class: "muted", style: "cursor:pointer" }, "Anmeldung klappt nicht? Schlüssel von Hand eintragen"),
+      h("div", { class: "stack", style: "margin-top:10px" },
+        h("p", { class: "hint", style: "margin:0" }, "Wenn du die Moodle-App schon einmal benutzt hast: In Moodle oben rechts auf dein Profil → Einstellungen → Sicherheitsschlüssel. Kopiere den Schlüssel beim Dienst „Moodle mobile web service“."),
+        h("label", { class: "field" }, "Schlüssel", token),
+        h("div", {}, h("button", { class: "btn", type: "button", onclick: () => submit(true) }, "Mit Schlüssel verbinden")))));
+}
+
+function confirmMoodleDisconnect() {
+  const forget = h("input", { type: "checkbox" });
+  openModal([
+    h("h2", {}, "Moodle trennen?"),
+    h("p", { class: "muted" }, "Der Zugangsschlüssel wird von diesem Rechner gelöscht. Danach werden keine Abgaben mehr abgerufen."),
+    h("label", { class: "check" }, forget, "Auch die abgerufenen Module, Aufgaben und Notizen löschen"),
+    h("div", { class: "actions" },
+      h("button", { class: "btn", onclick: closeModal }, "Abbrechen"),
+      h("button", { class: "btn primary", style: "background:var(--bad);border-color:var(--bad)", onclick: async () => {
+        await api("/api/moodle/disconnect", { forget: forget.checked }); toast("Moodle getrennt."); renderModules();
+      } }, "Trennen")),
+  ]);
+}
+
 /* ---------- Quellen ---------- */
 function maskUrl(u) {
   if (!u) return "";
@@ -736,7 +939,7 @@ async function renderSources() {
     h("div", { class: "card stack" }, h("h2", {}, "Kalender hinzufügen"),
       h("div", { class: "grid2 howto" },
         h("div", {}, h("b", {}, "LSF (Lehrveranstaltungen)"),
-          h("ol", {}, h("li", {}, "Im LSF anmelden."), h("li", {}, "Oben rechts bei der Semester-Auswahl auf „iCal Export“ klicken, Rechtsklick → Link kopieren."), h("li", {}, "Link unten einfügen.")),
+          h("ol", {}, h("li", {}, "Im LSF anmelden und deinen Stundenplan öffnen."), h("li", {}, "Über oder unter dem Wochenplan nach „iCalendar Export“ bzw. „iCal“ suchen. Ist es ein Link: Rechtsklick → Link kopieren und unten einfügen."), h("li", {}, "Ist es nur ein Download: die .ics-Datei unten hineinziehen. Bei Änderungen dann neu importieren.")),
           h("button", { class: "btn", type: "button", onclick: () => preset("LSF Stundenplan", "vorlesung") }, "Für LSF ausfüllen"),
           " ", h("a", { href: "https://lsf.htw-berlin.de/", target: "_blank", rel: "noopener" }, "LSF öffnen")),
         h("div", {}, h("b", {}, "Moodle (Abgaben und Termine)"),
@@ -788,6 +991,7 @@ async function renderSettings() {
     opts.map(([v, l]) => h("option", { value: String(v), selected: String(s[key]) === String(v) }, l)));
   const hours = (from, to) => [...Array(to - from + 1)].map((_, i) => [from + i, `${from + i}:00`]);
   const we = h("input", { type: "checkbox", checked: s.show_weekends, onchange: () => save({ show_weekends: we.checked }) });
+  const mic = h("input", { type: "checkbox", checked: s.moodle_in_calendar, onchange: () => save({ moodle_in_calendar: mic.checked }) });
 
   $main.replaceChildren(h("div", { class: "scroll" }, h("div", { class: "page stack" },
     h("h1", {}, "Einstellungen"),
@@ -807,6 +1011,7 @@ async function renderSettings() {
       h("div", { class: "row" }, h("span", {}, "Wochenansicht von"), sel("week_start_hour", hours(0, 12)), h("span", {}, "bis"), sel("week_end_hour", hours(13, 24))),
       h("div", { class: "row" }, h("span", {}, "Beim Start zeigen"), sel("default_view", [["week", "Woche"], ["month", "Monat"], ["list", "Liste"]])),
       h("label", { class: "check" }, we, "Wochenenden anzeigen"),
+      h("label", { class: "check" }, mic, "Abgaben aus der Moodle-Verbindung im Kalender zeigen"),
       h("div", { class: "row" }, h("span", {}, "Darstellung"), sel("theme", [["auto", "wie das System"], ["light", "hell"], ["dark", "dunkel"]]))),
     h("div", { class: "card stack" }, h("h2", {}, "Daten"),
       h("p", { class: "hint" }, "Termine, Kalender-Links und Einstellungen liegen nur auf diesem Rechner, nicht im Programmordner und nicht auf GitHub:"),
@@ -838,8 +1043,9 @@ document.addEventListener("keydown", (e) => {
     return;
   }
   state.view = state.meta.settings.default_view || "week";
-  const start = location.hash.slice(1);
-  setPage(["calendar", "sources", "settings"].includes(start) ? start : "calendar");
+  let start = decodeURIComponent(location.hash.slice(1));
+  if (start.startsWith("mod=")) { state.moduleId = start.slice(4); start = "modules"; }
+  setPage(["calendar", "modules", "sources", "settings"].includes(start) ? start : "calendar");
   loadModules();
   // Kalender jede Minute neu zeichnen (Jetzt-Linie, Seitenleiste), aber nicht während ein Dialog offen ist
   setInterval(() => { if (state.page === "calendar" && $modal.hidden) renderCalendar(); }, 5 * 60 * 1000);
