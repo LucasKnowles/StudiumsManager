@@ -23,6 +23,23 @@ Die Installation legt im Programmordner eine eigene Python-Umgebung (`.venv`) an
 
 - **Ordner verschoben?** Installation einfach noch einmal ausführen.
 - **Starter entfernen:** `python3 installieren.py --entfernen` (Daten bleiben erhalten).
+
+## Deinstallieren
+
+| System | Ausführen |
+| --- | --- |
+| macOS | Doppelklick auf **Deinstallieren.command** im Programmordner (beim ersten Mal: Rechtsklick → Öffnen) |
+| Windows | Doppelklick auf **Deinstallieren.bat** im Programmordner |
+| Linux | `./deinstallieren.sh` |
+
+Vorher solltest du den Studiums-Manager schließen. Das Skript zeigt, was entfernt wird, und fragt dann, ob deine **Lernsets behalten oder gelöscht** werden sollen. Behaltene Lernsets kommen nach `Dokumente/Studiums-Manager Lernsets` (liegen sie in einem selbst gewählten Ordner, bleiben sie einfach dort). Nach einer zweiten Bestätigung entfernt es vollständig:
+
+- die Hintergrund-Erinnerung und das Mail-Passwort im Schlüsselbund
+- die Starter (Mac-App, Verknüpfungen im Startmenü und auf dem Desktop, Linux-Menüeintrag)
+- den Datenordner mit Einstellungen, Kalender, Moodle-Verbindung, Lernfortschritt und Protokollen
+- den Programmordner selbst. Ist er ein Git-Repository mit noch nicht hochgeladenen Änderungen, warnt das Skript vorher.
+
+Ohne Rückfrage: `python3 deinstallieren.py --ja --lernsets behalten` (oder `loeschen`). Nur Daten und Starter entfernen, den Programmordner behalten: `--programmordner-behalten`. Die Deinstallation wird bei jedem Push auf Windows, macOS und Ubuntu mitgetestet.
 - **Linux:** Für das eigene Fenster braucht es GTK mit WebKit (`sudo apt install python3-gi gir1.2-webkit2-4.1`). Ohne öffnet sich das Programm im Browser und beendet sich 15 Minuten nach dem Schließen des Tabs.
 - **Protokoll:** macOS `~/Library/Logs/Studiums-Manager.log`, Windows `%APPDATA%\StudiumsManager\programm.log`, Linux `~/.local/share/studiums-manager/programm.log`. Kann das Programm nicht starten, zeigt der Starter eine Fehlermeldung mit dem Ort des Protokolls.
 - **Selbsttest:** `.venv/bin/python starter.pyw --selbsttest` (Windows: `.venv\Scripts\python.exe starter.pyw --selbsttest`) öffnet das Fenster, prüft, ob die Oberfläche lädt, und schließt es wieder. Dasselbe läuft bei jedem Push automatisch auf Windows, macOS und Ubuntu (GitHub Actions).

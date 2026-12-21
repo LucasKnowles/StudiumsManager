@@ -83,3 +83,40 @@ jobs:
             msg=$(tail -c 900 "$f" | tr '\n' ' ' | tr -d '\r')
             echo "::notice title=Protokoll ${{ matrix.os }}::$msg"
           fi
+
+      # Deinstallation aus einer Kopie des Programmordners (der Arbeitsordner selbst bleibt für die
+      # Aufräumschritte von GitHub stehen). Vorher Erinnerung einschalten und ein Lernset anlegen.
+      - name: Deinstallieren
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = "Windows" ]; then V=.venv/Scripts/python.exe; else V=.venv/bin/python; fi
+          $V -c "from studienmanager import notify; print(notify.install_background())"
+          mkdir -p "$STUDIENMANAGER_DATA_DIR/Lernsets/Semester"
+          echo '{"format": "LRNSET"}' > "$STUDIENMANAGER_DATA_DIR/Lernsets/Semester/Test.LRNSET"
+          export SM_KOPIE="$RUNNER_TEMP/kopie" SM_LERNSETS="$RUNNER_TEMP/lernsets"
+          $PY -c "import os, shutil; shutil.copytree('.', os.environ['SM_KOPIE'], symlinks=True, ignore=shutil.ignore_patterns('.git', 'testdaten'))"
+          cd "$RUNNER_TEMP"
+          $PY "$SM_KOPIE/deinstallieren.py" --ja --lernsets behalten --lernsets-ziel "$SM_LERNSETS"
+          $PY - <<'PY'
+          import os, subprocess, sys, time
+          e = os.environ
+          for _ in range(30):  # Windows löscht den Programmordner kurz nach dem Ende
+              if not os.path.exists(e["SM_KOPIE"]):
+                  break
+              time.sleep(1)
+          weg = [e["SM_KOPIE"], e["STUDIENMANAGER_DATA_DIR"]]
+          if sys.platform == "darwin":
+              weg += [os.path.expanduser("~/Applications/Studiums-Manager.app"),
+                      os.path.expanduser("~/Library/LaunchAgents/de.studiumsmanager.erinnerung.plist")]
+          elif os.name == "nt":
+              weg.append(os.path.join(e["APPDATA"], "Microsoft", "Windows", "Start Menu", "Programs", "Studiums-Manager.lnk"))
+              assert subprocess.run(["schtasks", "/Query", "/TN", "StudiumsManager Erinnerung"],
+                                    capture_output=True).returncode != 0, "Aufgabe noch da"
+          else:
+              weg += [os.path.expanduser("~/.local/share/applications/studiums-manager.desktop"),
+                      os.path.expanduser("~/.config/systemd/user/studiums-manager-erinnerung.timer")]
+          uebrig = [p for p in weg if os.path.exists(p)]
+          assert not uebrig, f"nicht entfernt: {uebrig}"
+          assert os.path.exists(os.path.join(e["SM_LERNSETS"], "Semester", "Test.LRNSET")), "Lernset nicht gesichert"
+          print("Deinstallation vollständig, Lernset gesichert.")
+          PY
