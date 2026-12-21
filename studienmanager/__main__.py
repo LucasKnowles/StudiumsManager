@@ -56,6 +56,65 @@ def _macos_name_and_icon() -> None:
         pass
 
 
+_SELBSTTEST = {"ok": False}
+
+
+def _fenster_oeffnen(url: str, selbsttest: bool = False) -> bool:
+    """Öffnet die Oberfläche im eigenen Fenster (pywebview). False, wenn das hier nicht geht."""
+    import os
+    from .store import data_dir
+    if sys.platform.startswith("linux"):
+        # WebKitGTK zeigt mit dem DMA-BUF-Renderer auf manchen Grafiktreibern und in VMs nur ein
+        # leeres oder eingefrorenes Fenster (u. a. Ubuntu 24.04 mit NVIDIA oder VirtualBox).
+        os.environ.setdefault("WEBKIT_DISABLE_DMABUF_RENDERER", "1")
+    try:
+        import webview  # pywebview
+    except ImportError:
+        print("pywebview ist nicht installiert – der Studiums-Manager öffnet sich im Browser.")
+        return False
+    try:
+        window = webview.create_window("Studiums-Manager", url, width=1320, height=880, min_size=(960, 640),
+                                       background_color="#F4F3EE", text_select=True)
+        _macos_name_and_icon()
+        import inspect
+        params = inspect.signature(webview.start).parameters
+        extra: dict = {}
+        if "icon" in params:
+            # Windows (WinForms) kann nur .ico laden; ein PNG lässt dort das Fenster abstürzen.
+            extra["icon"] = _icon("icon.ico" if os.name == "nt" else "icon.png")
+        if "private_mode" in params:
+            # Im privaten Modus schaltet pywebview unter Linux localStorage ab – die Oberfläche
+            # braucht es aber. Deshalb ein eigener, dauerhafter Speicherort im Datenordner.
+            extra["private_mode"] = False
+            extra["storage_path"] = os.path.join(data_dir(), "fenster")
+        if selbsttest:
+            extra["func"] = _selbsttest
+            extra["args"] = (window,)
+        webview.start(**extra)
+    except Exception as exc:  # noqa: BLE001 – z. B. Linux ohne GTK/WebKit: dann im Browser
+        print("Eigenes Fenster nicht möglich:", exc)
+        return False
+    return True
+
+
+def _selbsttest(window) -> None:
+    """Wartet, bis die Oberfläche den Kalender zeigt (oder 30 s vergangen sind), und schließt das Fenster."""
+    ergebnis = "Oberfläche nicht geladen"
+    for _ in range(60):
+        time.sleep(0.5)
+        try:
+            text = window.evaluate_js("document.getElementById('main').innerText") or ""
+        except Exception as exc:  # noqa: BLE001
+            ergebnis = f"JavaScript-Fehler: {exc}"
+            continue
+        if "Heute" in text and "Lade" not in text[:20]:
+            _SELBSTTEST["ok"] = True
+            ergebnis = "Oberfläche geladen"
+            break
+    print("Selbsttest:", ergebnis, flush=True)
+    window.destroy()
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="studienmanager", description="Studiums-Manager")
     parser.add_argument("--browser", action="store_true", help="im Standardbrowser statt im eigenen Fenster öffnen")
@@ -63,6 +122,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--check", action="store_true",
                         help="fällige Erinnerungen verschicken und veraltete Kalender abrufen (für den Hintergrund)")
     parser.add_argument("--sync", action="store_true", help="alle Kalender-Abos jetzt abrufen")
+    parser.add_argument("--selbsttest", action="store_true",
+                        help="Fenster öffnen, prüfen ob die Oberfläche lädt, wieder schließen (Exit-Code 0 = in Ordnung)")
     parser.add_argument("--version", action="version", version=f"Studiums-Manager {__version__}")
     args = parser.parse_args(argv)
 
@@ -89,23 +150,12 @@ def main(argv: list[str] | None = None) -> int:
     start_background_loop(app)
 
     if not args.browser:
-        try:
-            import webview  # pywebview
-        except ImportError:
-            print("pywebview ist nicht installiert – der Studiums-Manager öffnet sich im Browser.")
-        else:
-            try:
-                webview.create_window("Studiums-Manager", url, width=1320, height=880, min_size=(960, 640),
-                                      background_color="#F4F3EE", text_select=True)
-                _macos_name_and_icon()
-                import inspect
-                extra = {"icon": _icon("icon.png")} if "icon" in inspect.signature(webview.start).parameters else {}
-                webview.start(**extra)
-            except Exception as exc:  # noqa: BLE001 – z. B. Linux ohne GTK/WebKit: dann im Browser
-                print("Eigenes Fenster nicht möglich:", exc)
-            else:
-                httpd.shutdown()
-                return 0
+        if _fenster_oeffnen(url, selbsttest=args.selbsttest):
+            httpd.shutdown()
+            return 0 if not args.selbsttest or _SELBSTTEST["ok"] else 1
+        if args.selbsttest:
+            httpd.shutdown()
+            return 1
 
     print(f"Studiums-Manager läuft unter {url}  (Beenden mit Strg+C)")
     webbrowser.open(url)

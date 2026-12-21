@@ -7,11 +7,18 @@ const $modal = document.getElementById("modal");
 const $toast = document.getElementById("toast");
 const $file = document.getElementById("file-input");
 
+/* localStorage kann fehlen oder gesperrt sein (z. B. eingebettetes Fenster im privaten Modus).
+   Dann gelten die Einstellungen nur bis zum Schließen, die Oberfläche läuft aber weiter. */
+const store = {
+  get(key) { try { return window.localStorage.getItem(key); } catch (e) { return null; } },
+  set(key, value) { try { window.localStorage.setItem(key, value); } catch (e) { /* egal */ } },
+};
+
 const state = {
   page: "calendar",
   view: "week",
   cursor: startOfDay(new Date()),
-  hidden: new Set(JSON.parse(localStorage.getItem("hiddenCats") || "[]")),
+  hidden: new Set(JSON.parse(store.get("hiddenCats") || "[]")),
   meta: null,
   events: [],
   errors: [],
@@ -220,7 +227,7 @@ async function renderCalendar() {
       class: `chip cat-${c.id}`, "aria-pressed": String(!state.hidden.has(c.id)),
       onclick: () => {
         state.hidden.has(c.id) ? state.hidden.delete(c.id) : state.hidden.add(c.id);
-        localStorage.setItem("hiddenCats", JSON.stringify([...state.hidden]));
+        store.set("hiddenCats", JSON.stringify([...state.hidden]));
         renderCalendar();
       },
     }, h("span", { class: "dot" }), c.label)));

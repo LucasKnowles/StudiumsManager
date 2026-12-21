@@ -129,14 +129,27 @@ def find_compiler(language: str) -> str | None:
     return None
 
 
+def _python_exe() -> str:
+    """Python für Lösungen. Unter Windows python.exe statt pythonw.exe (das hat keine Standardausgabe)."""
+    exe = sys.executable
+    if os.name == "nt" and os.path.basename(exe).lower() == "pythonw.exe":
+        alt = os.path.join(os.path.dirname(exe), "python.exe")
+        if os.path.exists(alt):
+            return alt
+    return exe
+
+
 def _run(cmd: list[str], cwd: str, stdin: str, timeout: float) -> tuple[int | None, str, str, bool]:
     env = {k: v for k, v in os.environ.items() if not k.startswith(("PYTHON",))}
     try:
+        # Ausgaben als UTF-8 lesen (Python-Lösungen laufen dafür mit -X utf8), sonst gehen Umlaute
+        # unter Windows (cp1252) kaputt. CREATE_NO_WINDOW: kein aufblitzendes Konsolenfenster.
         proc = subprocess.run(cmd, cwd=cwd, input=stdin, capture_output=True, text=True,
-                              timeout=timeout, env=env)
+                              encoding="utf-8", errors="replace", timeout=timeout, env=env,
+                              creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         return proc.returncode, proc.stdout, proc.stderr, False
     except subprocess.TimeoutExpired as exc:
-        out = exc.stdout.decode() if isinstance(exc.stdout, bytes) else (exc.stdout or "")
+        out = exc.stdout.decode("utf-8", "replace") if isinstance(exc.stdout, bytes) else (exc.stdout or "")
         return None, out, "", True
 
 
@@ -180,7 +193,7 @@ def run_code(question: dict, code: str) -> dict:
                     json.dump({"tests": call_tests, "test_code": question.get("test_code", "")}, fh)
                 with open(os.path.join(tmp, "harness.py"), "w", encoding="utf-8") as fh:
                     fh.write(PY_HARNESS)
-                rc, out, err, timed_out = _run([sys.executable, "-I", "harness.py"], tmp, "", timeout * max(1, len(call_tests)))
+                rc, out, err, timed_out = _run([_python_exe(), "-I", "-X", "utf8", "harness.py"], tmp, "", timeout * max(1, len(call_tests)))
                 if timed_out:
                     result["message"] = f"Zeitlimit überschritten – läuft dein Code in eine Endlosschleife?"
                     result["tests"] = [{"name": t.get("name") or t["call"], "ok": False, "error": "Zeitlimit"} for t in call_tests]
@@ -196,7 +209,7 @@ def run_code(question: dict, code: str) -> dict:
                             result["message"] = "Fehler beim Laden deines Codes (Syntax- oder Laufzeitfehler)."
                         result["tests"].extend(data.get("tests", []))
             if io_tests and not result["compile_output"]:
-                result["tests"].extend(_stdin_tests([sys.executable, "-I", "loesung.py"], tmp, io_tests, timeout))
+                result["tests"].extend(_stdin_tests([_python_exe(), "-I", "-X", "utf8", "loesung.py"], tmp, io_tests, timeout))
         elif lang in ("javascript", "bash"):
             exe = shutil.which("node" if lang == "javascript" else "bash")
             if not exe:
@@ -221,7 +234,7 @@ def run_code(question: dict, code: str) -> dict:
                 result["message"] = "Kompilieren fehlgeschlagen." if not timed_out else "Kompilieren dauerte zu lange."
                 result["total"] = len(tests)
                 return result
-            result["tests"] = _stdin_tests([java, "-cp", ".", cls], tmp, tests, max(timeout, 5))
+            result["tests"] = _stdin_tests([java, "-Dstdout.encoding=UTF-8", "-Dstderr.encoding=UTF-8", "-cp", ".", cls], tmp, tests, max(timeout, 5))
         elif lang not in ("c", "cpp"):
             result["message"] = "Diese Sprache wird nicht ausgeführt – vergleiche mit der Musterlösung."
             return result
