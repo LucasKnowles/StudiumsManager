@@ -68,7 +68,7 @@ main[hidden]{display:none}
 .seg{display:inline-flex;border:1px solid var(--line);border-radius:8px;overflow:hidden;background:var(--surface)}
 .seg button{all:unset;cursor:pointer;padding:7px 13px;font-weight:600;font-size:14px;color:var(--muted)}
 .seg button[aria-pressed=true]{background:var(--accent-soft);color:var(--accent)}
-input[type=text],input[type=url],input[type=date],input[type=time],input[type=number],select,textarea{font:inherit;font-size:14px;color:var(--ink);background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:7px 10px;width:100%}
+input[type=text],input[type=password],input[type=email],input[type=search],input[type=url],input[type=date],input[type=time],input[type=number],select,textarea{font:inherit;font-size:14px;color:var(--ink);background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:7px 10px;width:100%}
 textarea{resize:vertical;min-height:70px}
 label.field{display:flex;flex-direction:column;gap:4px;font-size:13px;font-weight:600;color:var(--muted)}
 label.check{display:inline-flex;gap:8px;align-items:center;cursor:pointer}

@@ -20,7 +20,7 @@ def make_mail(frm, subject, body="Hallo", html=None, attach=None, date=None):
     m["To"] = "s0123456@htw-berlin.de"
     m["Subject"] = subject
     m["Date"] = email.utils.formatdate(date or time.time(), localtime=True)
-    m["Message-ID"] = email.utils.make_msgid()
+    m["Message-ID"] = email.utils.make_msgid(domain="example.org")  # ohne getfqdn(), das ist auf macOS oft langsam
     m.set_content(body)
     if html:
         m.add_alternative(html, subtype="html")

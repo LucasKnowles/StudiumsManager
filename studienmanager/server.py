@@ -268,9 +268,23 @@ def make_handler(app: App, token: str):
     return Handler
 
 
+class LocalServer(ThreadingHTTPServer):
+    """Wie ThreadingHTTPServer, aber ohne Namensauflösung beim Start.
+
+    HTTPServer.server_bind fragt socket.getfqdn() – auf manchen Rechnern (oft macOS oder
+    Windows ohne passenden DNS-Eintrag für den eigenen Rechnernamen) dauert das 30 s und mehr.
+    """
+    def server_bind(self):
+        import socketserver
+        socketserver.TCPServer.server_bind(self)
+        host, port = self.server_address[:2]
+        self.server_name = host
+        self.server_port = port
+
+
 def start_server(app: App, port: int = 0) -> tuple[ThreadingHTTPServer, str]:
     token = secrets.token_urlsafe(24)
-    httpd = ThreadingHTTPServer(("127.0.0.1", port), make_handler(app, token))
+    httpd = LocalServer(("127.0.0.1", port), make_handler(app, token))
     httpd.daemon_threads = True
     httpd.last_request = time.time()
     threading.Thread(target=httpd.serve_forever, daemon=True).start()

@@ -23,6 +23,8 @@ Inhalt (gleich auf allen Systemen):
 | `lernen.db` | SQLite-Datenbank: Lernfortschritt pro Frage (Wiederholungsplan), Antwortverlauf, Lernsitzungen | nein |
 | `lernen-settings.json` | Lernset-Einstellungen: neue Fragen pro Tag, Erinnerungsuhrzeit, Prüfungsdauer, selbst eingetragene Prüfungstermine | nein |
 | `Lernsets/` | deine `.LRNSET`-Dateien (sofern unter Lernsets → Einstellungen kein anderer Ordner gewählt ist) | je nach Inhalt |
+| `programm.log` | Ausgaben und Fehler des Programms, wenn es über den Starter läuft (Windows und Linux; wird ab 1 MB nach `programm.log.alt` verschoben) | nein |
+| `fenster/` | Speicher des Programmfensters (Webansicht, Windows und Linux): nur Oberflächen-Einstellungen wie ausgeblendete Kategorien | nein |
 | `erinnerung.log` | Protokoll der Hintergrund-Erinnerung (nur macOS, wenn eingeschaltet) | nein |
 | `.lernset-uebernommen` | Merker, dass Daten aus dem alten Lernset-Programm bereits übernommen wurden | nein |
 
@@ -79,9 +81,9 @@ Ausschalten im Programm entfernt diese Einträge wieder.
 | Was | macOS | Windows | Linux |
 | --- | --- | --- | --- |
 | Gespeicherte Mail-Anhänge | `~/Downloads` | `Downloads` im Benutzerordner | `~/Downloads` |
-| Programmprotokoll (beim Start über den Starter) | `~/Library/Logs/Studiums-Manager.log` | – | – |
+| Programmprotokoll (beim Start über den Starter) | `~/Library/Logs/Studiums-Manager.log` | `programm.log` im Datenordner | `programm.log` im Datenordner |
 | Code-Aufgaben beim Ausführen | Temp-Ordner des Systems (`lernset-…`), wird sofort danach gelöscht | ebenso | ebenso |
-| Programmfenster (Webansicht) | privat: keine Cookies oder Website-Daten gespeichert | privat: nur ein temporärer Ordner während des Laufs | privat |
+| Programmfenster (Webansicht) | privat: keine Cookies oder Website-Daten gespeichert | Ordner `fenster/` im Datenordner (nur Oberflächen-Einstellungen) | ebenso |
 
 ## 7. Altes Lernset-Programm
 

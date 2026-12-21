@@ -1,0 +1,85 @@
+# Prüft bei jedem Push auf echten Windows-, macOS- und Linux-Rechnern:
+# Tests, Installation mit installieren.py und ob sich das Fenster öffnet und die Oberfläche lädt.
+name: Windows, macOS, Linux
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  plattform:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+          - os: windows-latest
+            python: "3.13"
+          - os: macos-latest
+            python: "3.13"
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    env:
+      STUDIENMANAGER_DATA_DIR: ${{ github.workspace }}/testdaten
+    steps:
+      - uses: actions/checkout@v5
+
+      # Linux: wie auf einem normalen Ubuntu das System-Python mit GTK/WebKit aus den Paketquellen
+      - name: Ubuntu-Pakete
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q python3-venv python3-gi gir1.2-webkit2-4.1 xvfb
+          echo "PY=/usr/bin/python3" >> "$GITHUB_ENV"
+      - uses: actions/setup-python@v6
+        if: runner.os != 'Linux'
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Python wählen
+        if: runner.os != 'Linux'
+        shell: bash
+        run: echo "PY=python" >> "$GITHUB_ENV"
+
+      # Die Kalendertests rechnen mit deutscher Zeit; unter Windows wirkt TZ nicht, dort die Systemzeitzone
+      - name: Zeitzone Berlin (Windows)
+        if: runner.os == 'Windows'
+        run: tzutil /s "W. Europe Standard Time"
+
+      - name: Installieren
+        shell: bash
+        run: $PY installieren.py --nicht-starten
+
+      - name: Tests
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = "Windows" ]; then V=.venv/Scripts/python.exe; else V=.venv/bin/python; fi
+          $V -m pip install -q pytest pytest-timeout
+          $V -m pytest -q --timeout=120 --durations=5 tests
+
+      - name: Fenster-Selbsttest (Linux)
+        if: runner.os == 'Linux'
+        run: xvfb-run -a .venv/bin/python starter.pyw --selbsttest < /dev/null
+
+      - name: Fenster-Selbsttest (macOS)
+        if: runner.os == 'macOS'
+        run: .venv/bin/python starter.pyw --selbsttest
+
+      # Windows: genau wie die Startmenü-Verknüpfung, mit pythonw.exe (ohne Konsole)
+      - name: Fenster-Selbsttest (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $p = Start-Process -FilePath .venv\Scripts\pythonw.exe -ArgumentList 'starter.pyw','--selbsttest' -Wait -PassThru
+          exit $p.ExitCode
+
+      - name: Protokoll
+        if: always()
+        shell: bash
+        run: |
+          f="$STUDIENMANAGER_DATA_DIR/programm.log"
+          if [ -f "$f" ]; then
+            cat "$f"
+            msg=$(tail -c 900 "$f" | tr '\n' ' ' | tr -d '\r')
+            echo "::notice title=Protokoll ${{ matrix.os }}::$msg"
+          fi

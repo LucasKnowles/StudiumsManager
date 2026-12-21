@@ -118,6 +118,8 @@ class MoodleSyncTest(unittest.TestCase):
     def tearDown(self):
         self.httpd.shutdown()
         self.app.store.db.close()
+        if self.app._lernen is not None:  # Windows kann offene Dateien nicht löschen
+            self.app._lernen.store.db.close()
         self.tmp.cleanup()
 
     def test_wrong_password(self):
