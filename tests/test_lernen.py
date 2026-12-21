@@ -57,7 +57,9 @@ class MigrationTest(unittest.TestCase):
             self.assertEqual(len(done), 3, done)
             self.assertTrue(os.path.isfile(os.path.join(new, "Lernsets", "A.LRNSET")))
             self.assertTrue(os.path.isfile(os.path.join(sets, "A.LRNSET")))
-            row = sqlite3.connect(os.path.join(new, "lernen.db")).execute("SELECT x FROM t").fetchone()
+            con = sqlite3.connect(os.path.join(new, "lernen.db"))
+            row = con.execute("SELECT x FROM t").fetchone()
+            con.close()  # Windows kann offene Dateien nicht löschen
             self.assertEqual(row[0], 42)
             with open(os.path.join(new, "lernen-settings.json")) as fh:
                 self.assertEqual(json.load(fh), {"new_per_day": 7})

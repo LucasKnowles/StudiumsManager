@@ -23,7 +23,7 @@ jobs:
     env:
       STUDIENMANAGER_DATA_DIR: ${{ github.workspace }}/testdaten
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       # Linux: wie auf einem normalen Ubuntu das System-Python mit GTK/WebKit aus den Paketquellen
       - name: Ubuntu-Pakete
@@ -32,7 +32,7 @@ jobs:
           sudo apt-get update -q
           sudo apt-get install -y -q python3-venv python3-gi gir1.2-webkit2-4.1 xvfb
           echo "PY=/usr/bin/python3" >> "$GITHUB_ENV"
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v6
         if: runner.os != 'Linux'
         with:
           python-version: ${{ matrix.python }}
@@ -40,6 +40,11 @@ jobs:
         if: runner.os != 'Linux'
         shell: bash
         run: echo "PY=python" >> "$GITHUB_ENV"
+
+      # Die Kalendertests rechnen mit deutscher Zeit; unter Windows wirkt TZ nicht, dort die Systemzeitzone
+      - name: Zeitzone Berlin (Windows)
+        if: runner.os == 'Windows'
+        run: tzutil /s "W. Europe Standard Time"
 
       - name: Installieren
         shell: bash
