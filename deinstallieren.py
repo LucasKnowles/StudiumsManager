@@ -286,6 +286,11 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--lernsets-ziel", help="Ordner für behaltene Lernsets")
     p.add_argument("--programmordner-behalten", action="store_true", help="Programmordner nicht löschen")
     args = p.parse_args(argv)
+    for strom in (sys.stdout, sys.stderr):
+        try:  # Windows-Konsole/Umleitung mit cp1252: unbekannte Zeichen ersetzen statt abzubrechen
+            strom.reconfigure(errors="replace")
+        except (AttributeError, ValueError):
+            pass
     interaktiv = not args.ja
 
     os.chdir(os.path.expanduser("~"))  # nicht im Programmordner stehen, sonst lässt Windows ihn nicht löschen
