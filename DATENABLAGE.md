@@ -99,7 +99,6 @@ Die alten Lernset-Dateien liegen weiter im Ordner des alten Programms (bei dir `
 
 ## Alles entfernen
 
-1. Im Programm: Hintergrund-Erinnerung ausschalten, unter Einstellungen **Postfach trennen** und unter Module & Abgaben Moodle **Trennen**. Das löscht Passwort und Schlüssel.
-2. `python3 installieren.py --entfernen` (Starter weg).
-3. Datenordner aus Abschnitt 1 löschen.
-4. Programmordner löschen.
+**Deinstallieren.command** (macOS), **Deinstallieren.bat** (Windows) bzw. `./deinstallieren.sh` (Linux) im Programmordner entfernt alles aus den Abschnitten 1 bis 5: Hintergrund-Erinnerung, Mail-Passwort im Schlüsselbund, Starter (und unter macOS das Protokoll in `~/Library/Logs`), Datenordner und Programmordner. Vorher fragt es, ob die Lernsets behalten werden. Behaltene Lernsets aus dem Datenordner landen in `Dokumente/Studiums-Manager Lernsets`. Ein selbst gewählter Lernset-Ordner bleibt beim Behalten unverändert, beim Löschen werden darin nur die `.LRNSET`-Dateien entfernt.
+
+Nicht angefasst werden der Moodle-Schlüssel auf dem Moodle-Server (unter Moodle → Profil → Sicherheitsschlüssel zurücksetzbar), gespeicherte Mail-Anhänge in `Downloads` und die Daten des alten Lernset-Programms (Abschnitt 7).

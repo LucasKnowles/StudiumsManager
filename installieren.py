@@ -10,6 +10,7 @@
 
 Aufruf: python3 installieren.py            installieren oder aktualisieren
         python3 installieren.py --entfernen Starter wieder entfernen (Daten bleiben)
+        Vollständig deinstallieren (mit Daten und Programmordner): deinstallieren.py
 
 Es wird nur im Programmordner und in den genannten Starter-Orten geschrieben, nichts mit
 Administratorrechten. Wird der Programmordner verschoben, einfach erneut ausführen.
