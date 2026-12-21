@@ -54,8 +54,8 @@ jobs:
         shell: bash
         run: |
           if [ "$RUNNER_OS" = "Windows" ]; then V=.venv/Scripts/python.exe; else V=.venv/bin/python; fi
-          $V -m pip install -q pytest
-          $V -m pytest -q tests
+          $V -m pip install -q pytest pytest-timeout
+          $V -m pytest -v --timeout=120 tests
 
       - name: Fenster-Selbsttest (Linux)
         if: runner.os == 'Linux'
