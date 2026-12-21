@@ -24,7 +24,8 @@ Die Installation legt im Programmordner eine eigene Python-Umgebung (`.venv`) an
 - **Ordner verschoben?** Installation einfach noch einmal ausführen.
 - **Starter entfernen:** `python3 installieren.py --entfernen` (Daten bleiben erhalten).
 - **Linux:** Für das eigene Fenster braucht es GTK mit WebKit (`sudo apt install python3-gi gir1.2-webkit2-4.1`). Ohne öffnet sich das Programm im Browser und beendet sich 15 Minuten nach dem Schließen des Tabs.
-- **macOS-Protokoll:** `~/Library/Logs/Studiums-Manager.log`
+- **Protokoll:** macOS `~/Library/Logs/Studiums-Manager.log`, Windows `%APPDATA%\StudiumsManager\programm.log`, Linux `~/.local/share/studiums-manager/programm.log`. Kann das Programm nicht starten, zeigt der Starter eine Fehlermeldung mit dem Ort des Protokolls.
+- **Selbsttest:** `.venv/bin/python starter.pyw --selbsttest` (Windows: `.venv\Scripts\python.exe starter.pyw --selbsttest`) öffnet das Fenster, prüft, ob die Oberfläche lädt, und schließt es wieder. Dasselbe läuft bei jedem Push automatisch auf Windows, macOS und Ubuntu (GitHub Actions).
 
 ## Kalender verbinden
 

@@ -82,9 +82,10 @@ def _fenster_oeffnen(url: str, selbsttest: bool = False) -> bool:
         if "icon" in params:
             # Windows (WinForms) kann nur .ico laden; ein PNG lässt dort das Fenster abstürzen.
             extra["icon"] = _icon("icon.ico" if os.name == "nt" else "icon.png")
-        if "private_mode" in params:
+        if "private_mode" in params and sys.platform != "darwin":
             # Im privaten Modus schaltet pywebview unter Linux localStorage ab – die Oberfläche
-            # braucht es aber. Deshalb ein eigener, dauerhafter Speicherort im Datenordner.
+            # braucht es aber. Deshalb ein eigener, dauerhafter Speicherort im Datenordner
+            # (Windows nutzt ihn ebenso; macOS ignoriert storage_path und bleibt privat).
             extra["private_mode"] = False
             extra["storage_path"] = os.path.join(data_dir(), "fenster")
         if selbsttest:
